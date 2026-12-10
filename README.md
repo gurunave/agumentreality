@@ -36,6 +36,24 @@ server.
   very alike can be confused. Teach more shots, or adjust `lib/config.dart`,
   if that happens.
 
+## AR effects and 3D AR mode
+
+**On the scan screen (works on every phone).** When a decoration is recognised, material labels float around it, snow and sparkles fall, and a bubble shows the eco headline. "How it was made" plays the raw materials turning into the piece. "Decorate" lets visitors place ornaments and take a photo to share. These are drawn over the camera and kept in place with the gyroscope; turn "Keep effects on the object" off in the sparkle menu if they drift, or use "Re-centre effects".
+
+**3D AR mode (Android, needs Google Play Services for AR).** Open it with the cube button on a recognised decoration, "Open in 3D AR" on a decoration's page, or "3D ornaments" on the scan screen. ARCore tracks the room, so content stays put as you walk around.
+
+1. Move the device slowly until it says a surface was found.
+2. Pick a size, then tap the floor or table at the foot of the decoration. Material boards, the eco board and snowfall appear around it.
+3. "How it was made" drops piles of the raw materials and flies them into the piece.
+4. "Ornaments" places 3D models wherever you tap. There are 25 to choose from.
+5. The camera button takes a photo you can share.
+
+The camera cannot recognise decorations while 3D mode is open, so choose the decoration first.
+
+**Two devices.** Decorations and taught shots live on the device. On the Decorations screen, the devices button sends everything as one file (Quick Share works well) and loads such a file on the other device.
+
+**3D models.** `python3 tool/make_models.py` (needs numpy and Pillow) writes every model and its picker picture to `assets/models3d/`. To add an ornament, add a function there and a line in `lib/ar/models3d.dart`.
+
 ## Things to know
 
 - Edits and taught shots are stored on the phone they were made on. Sharing
