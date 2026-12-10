@@ -1,0 +1,605 @@
+import 'dart:async';
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../app_services.dart';
+import '../ar/ar_scene.dart';
+import '../ar/boards.dart';
+import '../ar/glyphs.dart';
+import '../models/decoration.dart';
+import '../theme.dart';
+import 'photo_screen.dart';
+
+const String _viewType = 'decor_lens/ar_view';
+const MethodChannel _arcore = MethodChannel('decor_lens/arcore');
+
+/// How tall the real decoration is, which sets how far apart the 3D labels
+/// and effects are spread.
+enum _SceneSize {
+  small('Table-top', 0.45),
+  medium('Waist-high', 1.0),
+  large('Person-high', 1.7);
+
+  const _SceneSize(this.label, this.metres);
+
+  final String label;
+  final double metres;
+}
+
+/// True 3D AR: ARCore tracks the room, and labels, snow, the build story and
+/// ornaments are anchored to real positions you can walk around.
+///
+/// The camera cannot recognise decorations in this mode, so the decoration
+/// is chosen before opening it and the user taps where it stands.
+class Ar3dScreen extends StatefulWidget {
+  const Ar3dScreen({super.key, required this.services, this.decorationId});
+
+  final AppServices services;
+  final String? decorationId;
+
+  @override
+  State<Ar3dScreen> createState() => _Ar3dScreenState();
+}
+
+class _Ar3dScreenState extends State<Ar3dScreen> {
+  /// null while checking; otherwise ARCore's availability name.
+  String? _availability;
+  bool _viewReady = false;
+  MethodChannel? _view;
+  bool _planeFound = false;
+  String? _error;
+
+  _SceneSize _size = _SceneSize.medium;
+  int? _sceneId;
+  bool _storyPlaying = false;
+  Timer? _storyTimer;
+  bool _decorating = false;
+  Glyph _ornament = kOrnaments.first;
+  final List<int> _ornamentIds = [];
+  bool _busy = false;
+
+  Decor? get _decoration => widget.decorationId == null
+      ? null
+      : widget.services.decorations.byId(widget.decorationId!);
+
+  @override
+  void initState() {
+    super.initState();
+    _checkAvailability();
+  }
+
+  @override
+  void dispose() {
+    _storyTimer?.cancel();
+    _view?.setMethodCallHandler(null);
+    super.dispose();
+  }
+
+  Future<void> _checkAvailability() async {
+    if (!Platform.isAndroid) {
+      setState(() => _availability = 'NOT_ANDROID');
+      return;
+    }
+    String state;
+    try {
+      state =
+          await _arcore.invokeMethod<String>('availability') ?? 'UNKNOWN_ERROR';
+      // ARCore answers "checking" first on some phones; ask again shortly.
+      for (var i = 0; i < 6 && state == 'UNKNOWN_CHECKING'; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        state =
+            await _arcore.invokeMethod<String>('availability') ??
+            'UNKNOWN_ERROR';
+      }
+    } catch (e) {
+      state = 'UNKNOWN_ERROR';
+    }
+    // Give the normal camera a moment to let go before ARCore takes it.
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    if (!mounted) return;
+    setState(() {
+      _availability = state;
+      _viewReady = state == 'SUPPORTED_INSTALLED';
+    });
+  }
+
+  Future<void> _installArCore() async {
+    try {
+      await _arcore.invokeMethod<bool>('requestInstall');
+    } catch (e) {
+      if (mounted) {
+        setState(
+          () => _error = 'Google Play Services for AR could not be installed.',
+        );
+      }
+    }
+  }
+
+  void _onViewCreated(int id) {
+    final view = MethodChannel('decor_lens/ar_view_$id');
+    view.setMethodCallHandler(_onNativeCall);
+    _view = view;
+    if (_decoration != null) {
+      _armScene();
+    } else {
+      setState(() => _decorating = true);
+      _armOrnament();
+    }
+  }
+
+  Future<dynamic> _onNativeCall(MethodCall call) async {
+    if (!mounted) return;
+    switch (call.method) {
+      case 'onPlane':
+        setState(() => _planeFound = true);
+      case 'onError':
+        setState(() => _error = '${call.arguments}');
+      case 'onPlaced':
+        final args = (call.arguments as Map).cast<String, dynamic>();
+        if (args['ok'] != true) {
+          setState(
+            () =>
+                _error = 'Hold the phone steady for a moment, then tap again.',
+          );
+          return;
+        }
+        HapticFeedback.mediumImpact();
+        setState(() {
+          _error = null;
+          if (args['kind'] == 'scene') {
+            _sceneId = args['id'] as int;
+          } else {
+            _ornamentIds.add(args['id'] as int);
+          }
+        });
+        if (args['kind'] == 'scene') {
+          // Surfaces no longer need to be shown once the scene is down.
+          _view?.invokeMethod('showPlanes', false);
+        }
+    }
+  }
+
+  /// Arms the next tap to put the decoration's labels and effects down.
+  Future<void> _armScene() async {
+    final decoration = _decoration;
+    final view = _view;
+    if (decoration == null || view == null) return;
+    final s = _size.metres;
+    final items = <Map<String, dynamic>>[
+      // Snow falling around the decoration.
+      {
+        'kind': 'model',
+        'asset': 'assets/models3d/snow.glb',
+        'size': s * 1.2,
+        'x': 0.0,
+        'y': 0.0,
+        'z': 0.0,
+      },
+    ];
+    final materials = decoration.materials;
+    for (var i = 0; i < materials.length; i++) {
+      // The label's place inside the aiming frame becomes a place on an
+      // upright square, as tall as the decoration, standing on the anchor.
+      final pin = materials[i].pin ?? defaultPin(i, materials.length);
+      var out = pin - const Offset(0.5, 0.5);
+      out = out.distance < 0.01 ? const Offset(0, -1) : out / out.distance;
+      final at = pin + out * 0.2;
+      final png = await renderMaterialBoard(materials[i]);
+      items.add({
+        'kind': 'image',
+        'png': png,
+        'width': s * 0.1 * _aspect(png),
+        'x': (at.dx - 0.5) * s,
+        'y': ((1 - at.dy) * s).clamp(s * 0.08, s * 1.5),
+        'z': s * 0.18,
+      });
+    }
+    if (materials.isNotEmpty || decoration.impactValue != null) {
+      items.add({
+        'kind': 'image',
+        'png': await renderEcoBoard(decoration),
+        'width': s * 0.3,
+        'x': 0.0,
+        'y': s * 1.3,
+        'z': 0.0,
+      });
+    }
+    if (!mounted) return;
+    await view.invokeMethod('setTapAction', {
+      'kind': 'scene',
+      'once': true,
+      'items': items,
+    });
+  }
+
+  /// Width divided by height of a PNG, read from its header.
+  double _aspect(Uint8List png) {
+    final header = ByteData.sublistView(png, 16, 24);
+    return header.getUint32(0) / header.getUint32(4);
+  }
+
+  Future<void> _armOrnament() async {
+    await _view?.invokeMethod('setTapAction', {
+      'kind': 'ornament',
+      'once': false,
+      'items': [
+        {
+          'kind': 'model',
+          'asset': 'assets/models3d/${_ornament.name}.glb',
+          'size': _ornament == Glyph.snowman || _ornament == Glyph.gift
+              ? 0.3
+              : 0.2,
+          'x': 0.0,
+          'y': 0.0,
+          'z': 0.0,
+        },
+      ],
+    });
+  }
+
+  Future<void> _setDecorating(bool on) async {
+    setState(() => _decorating = on);
+    if (on) {
+      await _armOrnament();
+    } else {
+      await _view?.invokeMethod('setTapAction', null);
+    }
+  }
+
+  Future<void> _playStory() async {
+    final decoration = _decoration;
+    final sceneId = _sceneId;
+    final view = _view;
+    if (decoration == null ||
+        sceneId == null ||
+        view == null ||
+        _storyPlaying) {
+      return;
+    }
+    final glyphs = <Glyph>{
+      for (final m in storyMaterials(decoration)) glyphForMaterial(m.name),
+    }.take(3).toList();
+    if (glyphs.isEmpty) return;
+    final s = _size.metres;
+    await view.invokeMethod('addItems', {
+      'id': sceneId,
+      'tag': 'story',
+      'items': [
+        for (var i = 0; i < glyphs.length; i++)
+          {
+            'kind': 'model',
+            'asset': 'assets/models3d/story_${glyphs[i].name}.glb',
+            'size': s,
+            // Piles sit side by side in front of the decoration.
+            'x': (i - (glyphs.length - 1) / 2) * s * 0.45,
+            'y': 0.0,
+            'z': s * 0.6,
+          },
+      ],
+    });
+    setState(() => _storyPlaying = true);
+    // The animation is 9 seconds long; take it away before it loops.
+    _storyTimer = Timer(const Duration(milliseconds: 8800), () {
+      _view?.invokeMethod('removeTag', {'tag': 'story'});
+      if (mounted) setState(() => _storyPlaying = false);
+    });
+  }
+
+  Future<void> _reset() async {
+    _storyTimer?.cancel();
+    await _view?.invokeMethod('clear');
+    await _view?.invokeMethod('showPlanes', true);
+    setState(() {
+      _sceneId = null;
+      _storyPlaying = false;
+      _ornamentIds.clear();
+      _decorating = _decoration == null;
+    });
+    if (_decoration != null) {
+      await _armScene();
+    } else {
+      await _armOrnament();
+    }
+  }
+
+  Future<void> _undoOrnament() async {
+    if (_ornamentIds.isEmpty) return;
+    final id = _ornamentIds.removeLast();
+    await _view?.invokeMethod('remove', {'id': id});
+    setState(() {});
+  }
+
+  Future<void> _takePhoto() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final png = await _view?.invokeMethod<Uint8List>('snapshot');
+      if (png != null && mounted) {
+        await Navigator.of(
+          context,
+        ).push(MaterialPageRoute<void>(builder: (_) => PhotoScreen(png: png)));
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = "The photo couldn't be taken.");
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String get _hint {
+    final decoration = _decoration;
+    if (_error != null) return _error!;
+    if (decoration != null && _sceneId == null) {
+      return _planeFound
+          ? 'Tap the floor or table right at the foot of ${decoration.name}'
+          : 'Move the phone slowly so it can find the floor or table, then tap at the foot of '
+                '${decoration.name}';
+    }
+    if (_decorating) return 'Tap a surface to put the ornament there';
+    return 'Walk around it. The labels stay where they are.';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final availability = _availability;
+    if (availability == null) {
+      return const Scaffold(
+        backgroundColor: kPineDeep,
+        body: Center(child: CircularProgressIndicator(color: kCream)),
+      );
+    }
+    if (!_viewReady) return _unavailable(availability);
+
+    final decoration = _decoration;
+    return Scaffold(
+      backgroundColor: kPineDeep,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          PlatformViewLink(
+            viewType: _viewType,
+            surfaceFactory: (context, controller) => AndroidViewSurface(
+              controller: controller as AndroidViewController,
+              gestureRecognizers:
+                  const <Factory<OneSequenceGestureRecognizer>>{},
+              hitTestBehavior: PlatformViewHitTestBehavior.opaque,
+            ),
+            onCreatePlatformView: (params) {
+              return PlatformViewsService.initExpensiveAndroidView(
+                  id: params.id,
+                  viewType: _viewType,
+                  layoutDirection: TextDirection.ltr,
+                  onFocus: () => params.onFocusChanged(true),
+                )
+                ..addOnPlatformViewCreatedListener(params.onPlatformViewCreated)
+                ..addOnPlatformViewCreatedListener(_onViewCreated)
+                ..create();
+            },
+          ),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      IconButton.filledTonal(
+                        tooltip: 'Back',
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const Icon(Icons.arrow_back),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          decoration?.name ?? '3D ornaments',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            shadows: [Shadow(blurRadius: 6)],
+                          ),
+                        ),
+                      ),
+                      if (_sceneId != null || _ornamentIds.isNotEmpty)
+                        FilledButton.tonal(
+                          onPressed: _reset,
+                          child: const Text('Start over'),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Text(
+                      _hint,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 14.5,
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  _panel(decoration),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _panel(Decor? decoration) {
+    final List<Widget> children;
+    if (decoration != null && _sceneId == null) {
+      children = [
+        const Text(
+          'How big is the real decoration?',
+          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+        ),
+        const SizedBox(height: 8),
+        SegmentedButton<_SceneSize>(
+          showSelectedIcon: false,
+          segments: [
+            for (final size in _SceneSize.values)
+              ButtonSegment(
+                value: size,
+                label: Text(size.label, style: const TextStyle(fontSize: 12.5)),
+              ),
+          ],
+          selected: {_size},
+          onSelectionChanged: (selection) {
+            setState(() => _size = selection.first);
+            _armScene();
+          },
+        ),
+      ];
+    } else if (_decorating) {
+      children = [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            for (final g in kOrnaments)
+              GestureDetector(
+                onTap: () {
+                  setState(() => _ornament = g);
+                  _armOrnament();
+                },
+                child: Container(
+                  width: 46,
+                  height: 46,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: g == _ornament
+                        ? kPine.withValues(alpha: 0.14)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: g == _ornament ? kPine : Colors.transparent,
+                      width: 2,
+                    ),
+                  ),
+                  child: GlyphIcon(g, size: 32),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            TextButton(
+              onPressed: _ornamentIds.isEmpty ? null : _undoOrnament,
+              child: const Text('Undo'),
+            ),
+            const Spacer(),
+            FilledButton.icon(
+              onPressed: _busy ? null : _takePhoto,
+              icon: const Icon(Icons.photo_camera),
+              label: const Text('Take photo'),
+            ),
+            const Spacer(),
+            if (decoration != null)
+              TextButton(
+                onPressed: () => _setDecorating(false),
+                child: const Text('Done'),
+              )
+            else
+              const SizedBox(width: 56),
+          ],
+        ),
+      ];
+    } else {
+      children = [
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                onPressed: _storyPlaying ? null : _playStory,
+                icon: const Icon(Icons.play_arrow, size: 20),
+                label: const Text('How it was made'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+              ),
+              onPressed: () => _setDecorating(true),
+              icon: const GlyphIcon(Glyph.star, size: 18),
+              label: const Text('Decorate'),
+            ),
+            IconButton(
+              tooltip: 'Take photo',
+              onPressed: _busy ? null : _takePhoto,
+              icon: const Icon(Icons.photo_camera_outlined),
+            ),
+          ],
+        ),
+      ];
+    }
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+      decoration: BoxDecoration(
+        color: kCream,
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Column(mainAxisSize: MainAxisSize.min, children: children),
+    );
+  }
+
+  Widget _unavailable(String availability) {
+    final canInstall =
+        availability == 'SUPPORTED_NOT_INSTALLED' ||
+        availability == 'SUPPORTED_APK_TOO_OLD';
+    final message = switch (availability) {
+      'NOT_ANDROID' => '3D AR is only built for Android so far.',
+      'UNSUPPORTED_DEVICE_NOT_CAPABLE' =>
+        "This phone doesn't support Google's ARCore, so 3D AR can't run on it. "
+            'The effects on the main camera screen work on every phone.',
+      'SUPPORTED_NOT_INSTALLED' || 'SUPPORTED_APK_TOO_OLD' => '3D AR needs "Google Play Services for AR". Install or update it, then open 3D AR again.',
+      _ => "3D AR couldn't start on this phone ($availability).",
+    };
+    return Scaffold(
+      appBar: AppBar(title: const Text('3D AR')),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _error ?? message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 16),
+              ),
+              const SizedBox(height: 16),
+              if (canInstall)
+                FilledButton(
+                  onPressed: _installArCore,
+                  child: const Text('Install from Google Play'),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

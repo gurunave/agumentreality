@@ -41,7 +41,6 @@ dependencies:
   path_provider: ^2.1.6
   sensors_plus: ^7.1.1
   share_plus: ^13.3.1
-
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -68,6 +67,7 @@ flutter:
     - assets/models/
     - assets/decorations/
     - assets/decorations/photos/
+    - assets/models3d/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

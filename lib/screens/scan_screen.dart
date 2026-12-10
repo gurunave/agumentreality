@@ -16,6 +16,7 @@ import '../theme.dart';
 import '../widgets/camera_feed.dart';
 import '../widgets/materials_view.dart';
 import '../widgets/reticle.dart';
+import 'ar3d_screen.dart';
 import 'decorations_screen.dart';
 import 'detail_screen.dart';
 import 'photo_screen.dart';
@@ -388,6 +389,14 @@ class _ScanScreenState extends State<ScanScreen> {
                                               'Decorate the view',
                                             ),
                                           ),
+                                          const SizedBox(height: 8),
+                                          FilledButton.tonalIcon(
+                                            onPressed: () => _open(
+                                              Ar3dScreen(services: services),
+                                            ),
+                                            icon: const Icon(Icons.view_in_ar),
+                                            label: const Text('3D ornaments'),
+                                          ),
                                         ],
                                       )
                                     : ar
@@ -402,6 +411,12 @@ class _ScanScreenState extends State<ScanScreen> {
                                         }),
                                         onDecorate: () =>
                                             setState(() => _decorating = true),
+                                        on3d: () => _open(
+                                          Ar3dScreen(
+                                            services: services,
+                                            decorationId: shown.id,
+                                          ),
+                                        ),
                                         onTap: () => _open(
                                           DetailScreen(
                                             services: services,
@@ -445,6 +460,7 @@ class _ArCard extends StatelessWidget {
     required this.storyPlaying,
     required this.onStory,
     required this.onDecorate,
+    required this.on3d,
     required this.onTap,
   });
 
@@ -453,6 +469,7 @@ class _ArCard extends StatelessWidget {
   final bool storyPlaying;
   final VoidCallback onStory;
   final VoidCallback onDecorate;
+  final VoidCallback on3d;
   final VoidCallback onTap;
 
   @override
@@ -551,7 +568,11 @@ class _ArCard extends StatelessWidget {
                     icon: const GlyphIcon(Glyph.star, size: 18),
                     label: const Text('Decorate'),
                   ),
-                  const SizedBox(width: 6),
+                  IconButton(
+                    tooltip: 'Open in 3D AR',
+                    onPressed: on3d,
+                    icon: const Icon(Icons.view_in_ar),
+                  ),
                 ],
               ),
             ],

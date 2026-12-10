@@ -4,6 +4,7 @@ import '../app_services.dart';
 import '../config.dart';
 import '../theme.dart';
 import '../widgets/materials_view.dart';
+import 'ar3d_screen.dart';
 import 'edit_screen.dart';
 import 'pin_screen.dart';
 import 'teach_screen.dart';
@@ -185,6 +186,18 @@ class DetailScreen extends StatelessWidget {
                           ),
                           icon: const Icon(Icons.center_focus_strong),
                           label: const Text('Teach the camera'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => Ar3dScreen(
+                                services: services,
+                                decorationId: d.id,
+                              ),
+                            ),
+                          ),
+                          icon: const Icon(Icons.view_in_ar),
+                          label: const Text('Open in 3D AR'),
                         ),
                         if (d.materials.isNotEmpty)
                           OutlinedButton.icon(

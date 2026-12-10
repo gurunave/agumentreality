@@ -47,3 +47,11 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // 3D AR mode: ARCore tracking with SceneView (Filament) rendering.
+    implementation("io.github.sceneview:arsceneview:2.2.1")
+    implementation("io.github.sceneview:sceneview:2.2.1")
+    implementation("com.google.ar:core:1.43.0")
+    implementation("dev.romainguy:kotlin-math:1.5.3")
+}
