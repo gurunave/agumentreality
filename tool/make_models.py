@@ -824,7 +824,7 @@ class Glb:
         self.j["meshes"].append({"primitives": primitives})
         return len(self.j["meshes"]) - 1
 
-    def node(self, mesh=None, translation=None, scale=None, name=None):
+    def node(self, mesh=None, translation=None, scale=None, name=None, parent=0):
         node = {}
         if mesh is not None:
             node["mesh"] = mesh
@@ -836,7 +836,7 @@ class Glb:
             node["name"] = name
         self.j["nodes"].append(node)
         index = len(self.j["nodes"]) - 1
-        self.j["nodes"][0]["children"].append(index)
+        self.j["nodes"][parent].setdefault("children", []).append(index)
         return index
 
     def animate(self, name, tracks):
@@ -876,9 +876,129 @@ def hash01(n, salt):
     return x - math.floor(x)
 
 
+def _quat(axis, angle):
+    h = angle / 2
+    sn = math.sin(h)
+    return np.array([axis[0] * sn, axis[1] * sn, axis[2] * sn, math.cos(h)])
+
+
+def _qmul(a, b):
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return np.array([
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    ])
+
+
+def _qrot(q, v):
+    qv = np.array([v[0], v[1], v[2], 0.0])
+    conj = np.array([-q[0], -q[1], -q[2], q[3]])
+    return _qmul(_qmul(q, qv), conj)[:3]
+
+
+LOOP = 6.0  # seconds; every motion below repeats a whole number of times in it
+SAMPLES = 72
+
+
+def motion_tracks(node, spec):
+    """Turns a small description of a motion into looping keyframes.
+
+    spec keys (all optional):
+      spin: seconds per turn around the upright axis
+      swing: (pivot height, degrees, seconds, axis "z" or "x")
+      hop: (height, seconds)   bob: (height, seconds)
+      pulse: (amount, seconds[, height of the centre])
+    """
+    times, trans, rots, scales = [], [], [], []
+    for i in range(SAMPLES + 1):
+        t = LOOP * i / SAMPLES
+        q = np.array([0.0, 0.0, 0.0, 1.0])
+        offset = np.zeros(3)
+        scale = np.ones(3)
+        if "swing" in spec:
+            pivot_y, degrees, period, axis = spec["swing"]
+            angle = math.radians(degrees) * math.sin(2 * math.pi * t / period)
+            q = _quat((0, 0, 1) if axis == "z" else (1, 0, 0), angle)
+            pivot = np.array([0.0, pivot_y, 0.0])
+            offset += pivot - _qrot(q, pivot)
+        if "spin" in spec:
+            spin = _quat((0, 1, 0), 2 * math.pi * t / spec["spin"])
+            q = _qmul(spin, q)
+            offset = _qrot(spin, offset)
+        if "hop" in spec:
+            height, period = spec["hop"]
+            phase = (t / period) % 1.0
+            air = max(0.0, math.sin(math.pi * min(phase / 0.6, 1.0)))
+            offset[1] += height * air
+            squash = 0.08 * max(0.0, math.sin(math.pi * (phase - 0.6) / 0.4)) if phase > 0.6 else 0.0
+            scale = np.array([1 + squash, 1 - squash, 1 + squash])
+        if "bob" in spec:
+            height, period = spec["bob"]
+            offset[1] += height * (0.5 + 0.5 * math.sin(2 * math.pi * t / period))
+        if "pulse" in spec:
+            amount, period, centre_y = (tuple(spec["pulse"]) + (0.0,))[:3]
+            factor = 1 + amount * math.sin(2 * math.pi * t / period)
+            scale = scale * factor
+            offset[1] += centre_y * (1 - factor)
+        times.append(t)
+        trans.append(offset.copy())
+        rots.append(q / np.linalg.norm(q))
+        scales.append(scale)
+    return [(node, "translation", times, trans), (node, "rotation", times, rots),
+            (node, "scale", times, scales)]
+
+
+MOTIONS = {
+    "star": {"spin": 6.0, "bob": (0.06, 2.0)},
+    "bauble": {"swing": (0.98, 12, 2.0, "z")},
+    "gift": {"hop": (0.08, 1.5)},
+    "bell": {"swing": (0.9, 20, 1.0, "z")},
+    "snowman": {"swing": (0.0, 6, 2.0, "z"), "hop": (0.04, 2.0)},
+    "candy": {"swing": (0.0, 9, 1.5, "z")},
+    "tree": {"swing": (0.0, 3, 3.0, "z")},
+    "santa": {"hop": (0.12, 1.0), "swing": (0.0, 5, 2.0, "z")},
+    "santa_hat": {"swing": (0.0, 8, 1.5, "z"), "bob": (0.04, 1.5)},
+    "reindeer": {"hop": (0.14, 0.75), "swing": (0.3, 6, 0.75, "x")},
+    "wreath": {"swing": (0.95, 7, 3.0, "z")},
+    "candle": {},
+    "snowflake": {"spin": 6.0, "bob": (0.08, 3.0)},
+    "stocking": {"swing": (0.98, 10, 2.0, "z")},
+    "lantern": {"swing": (0.95, 8, 3.0, "z")},
+    "gingerbread": {"hop": (0.1, 0.75), "swing": (0.0, 10, 1.5, "z")},
+    "penguin": {"swing": (0.0, 9, 1.0, "z")},
+    "holly": {"swing": (0.0, 7, 2.0, "z")},
+    "snowglobe": {"spin": 6.0},
+    "drum": {"pulse": (0.04, 0.5)},
+    "gifts": {"pulse": (0.03, 1.5)},
+    "angel": {"bob": (0.12, 3.0), "swing": (0.4, 5, 3.0, "z")},
+    "sleigh": {"swing": (0.0, 5, 2.0, "x"), "bob": (0.05, 2.0)},
+    "mitten": {"swing": (0.0, 10, 1.5, "z")},
+    "ice_skate": {"swing": (0.0, 8, 2.0, "x")},
+}
+
+# Parts that move on their own: model -> {part index: motion}.
+PART_MOTIONS = {
+    "candle": {3: {"pulse": (0.12, 0.5, 0.76), "swing": (0.74, 7, 0.75, "z")}},
+    "tree": {2: {"pulse": (0.15, 1.0, 0.95)}},
+}
+
+
 def static_model(name, parts):
     g = Glb()
-    g.node(g.mesh(parts), name=name)
+    own = PART_MOTIONS.get(name, {})
+    body = [p for i, p in enumerate(parts) if i not in own]
+    main = g.node(g.mesh(body), name=name)
+    tracks = []
+    if MOTIONS.get(name):
+        tracks += motion_tracks(main, MOTIONS[name])
+    for index, spec in own.items():
+        child = g.node(g.mesh([parts[index]]), name=f"{name}_part{index}", parent=main)
+        tracks += motion_tracks(child, spec)
+    if tracks:
+        g.animate("idle", tracks)
     g.save(f"{name}.glb")
     thumbnail(name, parts)
 

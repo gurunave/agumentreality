@@ -26,6 +26,14 @@ class Sticker {
   final Offset position;
   final double size;
   final double rotation;
+
+  Sticker copyWith({Offset? position, double? size, double? rotation}) =>
+      Sticker(
+        model: model,
+        position: position ?? this.position,
+        size: size ?? this.size,
+        rotation: rotation ?? this.rotation,
+      );
 }
 
 /// Where a material's label points when nobody has placed it by hand:
@@ -46,6 +54,7 @@ class ArScene extends StatefulWidget {
     required this.tracker,
     this.decoration,
     this.stickers = const [],
+    this.selectedSticker,
     this.storyTrigger = 0,
     this.onStoryDone,
   });
@@ -55,6 +64,9 @@ class ArScene extends StatefulWidget {
   /// The recognised decoration, or null while nothing is recognised.
   final Decor? decoration;
   final List<Sticker> stickers;
+
+  /// Index of the ornament being adjusted, shown with a ring.
+  final int? selectedSticker;
 
   /// Increase this to play the "how it was made" story.
   final int storyTrigger;
@@ -148,6 +160,7 @@ class _ArSceneState extends State<ArScene> with SingleTickerProviderStateMixin {
                             frame: frame,
                             decoration: decoration,
                             stickers: widget.stickers,
+                            selectedSticker: widget.selectedSticker,
                           ),
                         ),
                       ),
@@ -519,6 +532,7 @@ class _EffectsPainter extends CustomPainter {
     required this.frame,
     required this.decoration,
     required this.stickers,
+    this.selectedSticker,
   });
 
   final double time;
@@ -529,6 +543,7 @@ class _EffectsPainter extends CustomPainter {
   final Rect frame;
   final Decor? decoration;
   final List<Sticker> stickers;
+  final int? selectedSticker;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -558,7 +573,8 @@ class _EffectsPainter extends CustomPainter {
       if (story == null) _paintLeaders(canvas, decoration, size, age);
       if (story != null) _paintStory(canvas, decoration, story!);
     }
-    for (final s in stickers) {
+    for (var i = 0; i < stickers.length; i++) {
+      final s = stickers[i];
       canvas.drawOval(
         Rect.fromCenter(
           center: s.position + Offset(0, s.size * 0.52),
@@ -567,31 +583,51 @@ class _EffectsPainter extends CustomPainter {
         ),
         Paint()..color = const Color(0x33000000),
       );
-      final image = OrnamentArt.image(s.model);
-      if (image == null) {
-        paintGlyph(
-          canvas,
-          Glyph.star,
+      if (i == selectedSticker) {
+        canvas.drawCircle(
           s.position,
-          s.size,
-          rotation: s.rotation,
+          s.size * 0.72,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2
+            ..color = const Color(0xCCFFFFFF),
         );
-        continue;
       }
+      // Every ornament moves a little, in step with its 3D model.
+      final t = time + i * 0.37;
+      var lift = 0.0, turn = 0.0, squeezeX = 1.0;
+      switch (ornamentMotion(s.model)) {
+        case OrnamentMotion.spin:
+          squeezeX = math.cos(t * 2 * math.pi / 4);
+          lift = s.size * 0.05 * math.sin(t * 2);
+        case OrnamentMotion.hop:
+          lift = s.size * 0.16 * math.sin(t * math.pi / 0.9).abs();
+        case OrnamentMotion.bob:
+          lift = s.size * 0.1 * math.sin(t * 2);
+          turn = 0.05 * math.sin(t * 1.3);
+        case OrnamentMotion.swing:
+          turn = 0.16 * math.sin(t * 2 * math.pi / 1.8);
+      }
+      final image = OrnamentArt.image(s.model);
       canvas.save();
-      canvas.translate(s.position.dx, s.position.dy);
-      canvas.rotate(s.rotation);
-      paintImage(
-        canvas: canvas,
-        rect: Rect.fromCenter(
-          center: Offset.zero,
-          width: s.size * 1.15,
-          height: s.size * 1.15,
-        ),
-        image: image,
-        fit: BoxFit.contain,
-        filterQuality: FilterQuality.medium,
-      );
+      canvas.translate(s.position.dx, s.position.dy - lift);
+      canvas.rotate(s.rotation + turn);
+      if (image == null) {
+        paintGlyph(canvas, Glyph.star, Offset.zero, s.size);
+      } else {
+        canvas.scale(squeezeX, 1);
+        paintImage(
+          canvas: canvas,
+          rect: Rect.fromCenter(
+            center: Offset.zero,
+            width: s.size * 1.15,
+            height: s.size * 1.15,
+          ),
+          image: image,
+          fit: BoxFit.contain,
+          filterQuality: FilterQuality.medium,
+        );
+      }
       canvas.restore();
     }
   }

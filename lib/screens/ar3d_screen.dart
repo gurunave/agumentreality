@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:async';
 import 'dart:io' show Platform;
 
@@ -64,6 +65,14 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
   Ornament3d _ornament = kOrnaments3d.first;
   final List<int> _ornamentIds = [];
   bool _busy = false;
+
+  /// The placed thing that drags, pinches and the buttons act on.
+  int? _selectedId;
+  final Map<int, double> _scales = {};
+  final Map<int, double> _yaws = {};
+  double _gestureScale = 1;
+  double _gestureYaw = 0;
+  DateTime _lastMove = DateTime(0);
 
   Decor? get _decoration => widget.decorationId == null
       ? null
@@ -141,6 +150,9 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
         setState(() => _planeFound = true);
       case 'onError':
         setState(() => _error = '${call.arguments}');
+      case 'onSelected':
+        HapticFeedback.selectionClick();
+        setState(() => _selectedId = (call.arguments as Map)['id'] as int);
       case 'onPlaced':
         final args = (call.arguments as Map).cast<String, dynamic>();
         if (args['ok'] != true) {
@@ -158,6 +170,7 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
           } else {
             _ornamentIds.add(args['id'] as int);
           }
+          _selectedId = args['id'] as int;
         });
         if (args['kind'] == 'scene') {
           // Surfaces no longer need to be shown once the scene is down.
@@ -215,6 +228,7 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
     await view.invokeMethod('setTapAction', {
       'kind': 'scene',
       'once': true,
+      'height': s,
       'items': items,
     });
   }
@@ -229,6 +243,7 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
     await _view?.invokeMethod('setTapAction', {
       'kind': 'ornament',
       'once': false,
+      'height': _ornament.size,
       'items': [
         {
           'kind': 'model',
@@ -298,6 +313,9 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
       _sceneId = null;
       _storyPlaying = false;
       _ornamentIds.clear();
+      _selectedId = null;
+      _scales.clear();
+      _yaws.clear();
       _decorating = _decoration == null;
     });
     if (_decoration != null) {
@@ -307,11 +325,102 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
     }
   }
 
+  /// Removes the selected ornament, or the newest one.
   Future<void> _undoOrnament() async {
     if (_ornamentIds.isEmpty) return;
-    final id = _ornamentIds.removeLast();
+    final id = _ornamentIds.contains(_selectedId)
+        ? _selectedId!
+        : _ornamentIds.last;
+    _ornamentIds.remove(id);
     await _view?.invokeMethod('remove', {'id': id});
-    setState(() {});
+    setState(() {
+      _selectedId = _ornamentIds.isNotEmpty ? _ornamentIds.last : _sceneId;
+    });
+  }
+
+  double get _pixelRatio => MediaQuery.devicePixelRatioOf(context);
+
+  void _onTap(TapUpDetails details) {
+    setState(() => _error = null);
+    _view?.invokeMethod('tap', {
+      'x': details.localPosition.dx * _pixelRatio,
+      'y': details.localPosition.dy * _pixelRatio,
+    });
+  }
+
+  void _onGestureStart(ScaleStartDetails details) {
+    final id = _selectedId;
+    if (id == null) return;
+    _gestureScale = _scales[id] ?? 1;
+    _gestureYaw = _yaws[id] ?? 0;
+  }
+
+  void _onGestureUpdate(ScaleUpdateDetails details) {
+    final id = _selectedId;
+    if (id == null) return;
+    if (details.pointerCount >= 2) {
+      // Pinch to resize, twist to turn.
+      _applyTransform(
+        id,
+        _gestureScale * details.scale,
+        _gestureYaw - details.rotation * 180 / math.pi,
+      );
+      return;
+    }
+    // One finger drags it across the floor. Thirty times a second is plenty.
+    final now = DateTime.now();
+    if (now.difference(_lastMove) < const Duration(milliseconds: 33)) return;
+    _lastMove = now;
+    _view?.invokeMethod('move', {
+      'id': id,
+      'x': details.localFocalPoint.dx * _pixelRatio,
+      'y': details.localFocalPoint.dy * _pixelRatio,
+    });
+  }
+
+  void _applyTransform(int id, double scale, double yaw) {
+    _scales[id] = scale.clamp(0.3, 5.0);
+    _yaws[id] = yaw;
+    _view?.invokeMethod('transform', {
+      'id': id,
+      'scale': _scales[id],
+      'yaw': yaw,
+    });
+  }
+
+  void _nudge({double scale = 1, double yaw = 0}) {
+    final id = _selectedId;
+    if (id == null) return;
+    HapticFeedback.selectionClick();
+    _applyTransform(id, (_scales[id] ?? 1) * scale, (_yaws[id] ?? 0) + yaw);
+  }
+
+  /// Smaller, bigger and turn buttons for the selected thing.
+  Widget _adjustButtons() {
+    final on = _selectedId != null;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: 'Smaller',
+          visualDensity: VisualDensity.compact,
+          onPressed: on ? () => _nudge(scale: 1 / 1.2) : null,
+          icon: const Icon(Icons.remove_circle_outline),
+        ),
+        IconButton(
+          tooltip: 'Bigger',
+          visualDensity: VisualDensity.compact,
+          onPressed: on ? () => _nudge(scale: 1.2) : null,
+          icon: const Icon(Icons.add_circle_outline),
+        ),
+        IconButton(
+          tooltip: 'Turn',
+          visualDensity: VisualDensity.compact,
+          onPressed: on ? () => _nudge(yaw: 30) : null,
+          icon: const Icon(Icons.rotate_right),
+        ),
+      ],
+    );
   }
 
   Future<void> _takePhoto() async {
@@ -340,8 +449,13 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
           : 'Move the phone slowly so it can find the floor or table, then tap at the foot of '
                 '${decoration.name}';
     }
-    if (_decorating) return 'Tap a surface to put the ornament there';
-    return 'Walk around it. The labels stay where they are.';
+    if (_decorating) {
+      return _ornamentIds.isEmpty
+          ? 'Tap a surface to put the ornament there'
+          : 'Tap to add more. Drag to move, pinch to resize, twist to turn. '
+                'Tap an ornament to pick it.';
+    }
+    return 'Walk around it. Drag to move it, pinch to resize, twist to turn.';
   }
 
   @override
@@ -380,6 +494,14 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
                 ..addOnPlatformViewCreatedListener(_onViewCreated)
                 ..create();
             },
+          ),
+          // Touches are read here and passed on, so one finger drags, two
+          // fingers resize and turn, and a tap places or selects.
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: _onTap,
+            onScaleStart: _onGestureStart,
+            onScaleUpdate: _onGestureUpdate,
           ),
           SafeArea(
             child: Padding(
@@ -481,15 +603,18 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
         const SizedBox(height: 8),
         Row(
           children: [
-            TextButton(
+            IconButton(
+              tooltip: 'Remove',
+              visualDensity: VisualDensity.compact,
               onPressed: _ornamentIds.isEmpty ? null : _undoOrnament,
-              child: const Text('Undo'),
+              icon: const Icon(Icons.delete_outline),
             ),
+            _adjustButtons(),
             const Spacer(),
-            FilledButton.icon(
+            IconButton.filled(
+              tooltip: 'Take photo',
               onPressed: _busy ? null : _takePhoto,
               icon: const Icon(Icons.photo_camera),
-              label: const Text('Take photo'),
             ),
             const Spacer(),
             if (decoration != null)
@@ -530,6 +655,16 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
               onPressed: _busy ? null : _takePhoto,
               icon: const Icon(Icons.photo_camera_outlined),
             ),
+          ],
+        ),
+        Row(
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(left: 6),
+              child: Text('Adjust the labels', style: TextStyle(fontSize: 13)),
+            ),
+            const Spacer(),
+            _adjustButtons(),
           ],
         ),
       ];

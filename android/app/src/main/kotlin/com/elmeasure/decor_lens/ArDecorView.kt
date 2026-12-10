@@ -3,6 +3,7 @@ package com.elmeasure.decor_lens
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.opengl.Matrix
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -33,7 +34,10 @@ import io.github.sceneview.node.ImageNode
 import io.github.sceneview.node.ModelNode
 import io.github.sceneview.node.Node
 import java.io.ByteArrayOutputStream
+import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.max
 
 class ArDecorViewFactory(
     private val messenger: BinaryMessenger,
@@ -49,6 +53,8 @@ class ArDecorViewFactory(
  *
  * Flutter drives it over a method channel:
  *  - setTapAction: what the next tap on the camera view should place
+ *  - tap: a tap on the camera view; selects the thing under it or places a new one
+ *  - move / transform: drag a placed thing across the room, resize it, turn it
  *  - addItems / removeTag: add things to, or remove them from, a placed anchor
  *  - remove / clear: take anchors away
  *  - snapshot: a PNG of the camera view with the 3D content
@@ -65,7 +71,11 @@ class ArDecorView(
     private val mainHandler = Handler(Looper.getMainLooper())
 
     /** An anchor in the room plus a group turned to face where the user stood. */
-    private class Placed(val anchorNode: AnchorNode, val group: Node)
+    private class Placed(val anchorNode: AnchorNode, val group: Node, val baseYaw: Float) {
+        var kind: String = "ornament"
+        var height: Float = 0.2f
+        var userScale: Float = 1f
+    }
 
     private val placed = mutableMapOf<Int, Placed>()
     private val tagged = mutableMapOf<String, MutableList<Node>>()
@@ -101,9 +111,6 @@ class ArDecorView(
 
     init {
         root.addView(sceneView)
-        sceneView.setOnGestureListener(
-            onSingleTapConfirmed = { event, _ -> handleTap(event.x, event.y) },
-        )
         channel.setMethodCallHandler { call, result -> onMethodCall(call, result) }
     }
 
@@ -133,6 +140,28 @@ class ArDecorView(
                 "setTapAction" -> {
                     tapAction = call.arguments as? Map<String, Any?>
                     result.success(null)
+                }
+                "tap" -> {
+                    handleTap(number(call.argument<Any>("x")), number(call.argument<Any>("y")))
+                    result.success(null)
+                }
+                "move" -> {
+                    val target = placed[call.argument<Int>("id")]
+                    result.success(
+                        target != null &&
+                            moveTo(target, number(call.argument<Any>("x")), number(call.argument<Any>("y"))),
+                    )
+                }
+                "transform" -> {
+                    val target = placed[call.argument<Int>("id")]
+                    if (target != null) {
+                        val scale = number(call.argument<Any>("scale"), 1f).coerceIn(0.2f, 6f)
+                        target.userScale = scale
+                        target.group.scale = Scale(scale)
+                        target.group.rotation =
+                            Rotation(y = target.baseYaw + number(call.argument<Any>("yaw")))
+                    }
+                    result.success(target != null)
                 }
                 "addItems" -> {
                     val target = placed[call.argument<Int>("id")]
@@ -173,8 +202,17 @@ class ArDecorView(
     }
 
     private fun handleTap(x: Float, y: Float) {
-        val action = tapAction ?: return
+        val action = tapAction
         try {
+            // A tap on something already placed selects it.
+            if (action == null || action["kind"] != "scene") {
+                val picked = pick(x, y)
+                if (picked != null) {
+                    notify("onSelected", mapOf("id" to picked))
+                    return
+                }
+            }
+            if (action == null) return
             val target = placeAt(x, y)
             if (target == null) {
                 notify("onPlaced", mapOf("ok" to false, "kind" to action["kind"]))
@@ -182,6 +220,8 @@ class ArDecorView(
             }
             val id = nextId++
             placed[id] = target
+            target.kind = action["kind"] as? String ?: "ornament"
+            target.height = number(action["height"], 0.2f)
             @Suppress("UNCHECKED_CAST")
             val items = action["items"] as? List<Map<String, Any?>> ?: emptyList()
             addItems(target, items, null)
@@ -228,7 +268,89 @@ class ArDecorView(
         group.rotation = Rotation(y = yaw)
         anchorNode.addChildNode(group)
         sceneView.addChildNode(anchorNode)
-        return Placed(anchorNode, group)
+        return Placed(anchorNode, group, yaw)
+    }
+
+    /** View-projection matrix of the AR camera for the current frame. */
+    private fun viewProjection(): FloatArray? {
+        val camera = sceneView.frame?.camera ?: return null
+        if (camera.trackingState != TrackingState.TRACKING) return null
+        val view = FloatArray(16)
+        val projection = FloatArray(16)
+        camera.getViewMatrix(view, 0)
+        camera.getProjectionMatrix(projection, 0, 0.05f, 100f)
+        val result = FloatArray(16)
+        Matrix.multiplyMM(result, 0, projection, 0, view, 0)
+        return result
+    }
+
+    /** The id of the placed thing drawn nearest to a screen point, if any is close. */
+    private fun pick(x: Float, y: Float): Int? {
+        val matrix = viewProjection() ?: return null
+        val width = sceneView.width.toFloat()
+        val height = sceneView.height.toFloat()
+        var best: Int? = null
+        var bestDistance = width * 0.14f
+        for ((id, target) in placed) {
+            if (target.kind == "scene" && placed.size > 1) continue
+            val pose = target.anchorNode.anchor.pose
+            val point = floatArrayOf(
+                pose.tx(),
+                pose.ty() + target.height * target.userScale * 0.5f,
+                pose.tz(),
+                1f,
+            )
+            val clip = FloatArray(4)
+            Matrix.multiplyMV(clip, 0, matrix, 0, point, 0)
+            if (clip[3] <= 0.01f) continue
+            val sx = (clip[0] / clip[3] * 0.5f + 0.5f) * width
+            val sy = (1f - (clip[1] / clip[3] * 0.5f + 0.5f)) * height
+            val distance = hypot(sx - x, sy - y)
+            if (distance < bestDistance) {
+                bestDistance = distance
+                best = id
+            }
+        }
+        return best
+    }
+
+    /**
+     * Slides a placed thing so it sits under a screen point, staying at its
+     * own height (so it glides across the floor or table it stands on).
+     */
+    private fun moveTo(target: Placed, x: Float, y: Float): Boolean {
+        val session = sceneView.session ?: return false
+        val matrix = viewProjection() ?: return false
+        val inverse = FloatArray(16)
+        if (!Matrix.invertM(inverse, 0, matrix, 0)) return false
+        val ndcX = x / max(sceneView.width, 1) * 2f - 1f
+        val ndcY = 1f - y / max(sceneView.height, 1) * 2f
+        val near = unproject(inverse, ndcX, ndcY, -1f)
+        val far = unproject(inverse, ndcX, ndcY, 1f)
+        val old = target.anchorNode.anchor
+        val planeY = old.pose.ty()
+        val dy = far[1] - near[1]
+        var spot: FloatArray? = null
+        if (abs(dy) > 1e-4f) {
+            val t = (planeY - near[1]) / dy
+            if (t > 0f) {
+                val px = near[0] + (far[0] - near[0]) * t
+                val pz = near[2] + (far[2] - near[2]) * t
+                // Ignore points absurdly far away (finger near the horizon).
+                if (hypot(px - near[0], pz - near[2]) < 8f) spot = floatArrayOf(px, planeY, pz)
+            }
+        }
+        if (spot == null) return false
+        val anchor = session.createAnchor(Pose.makeTranslation(spot[0], spot[1], spot[2]))
+        target.anchorNode.anchor = anchor
+        old.detach()
+        return true
+    }
+
+    private fun unproject(inverse: FloatArray, x: Float, y: Float, z: Float): FloatArray {
+        val out = FloatArray(4)
+        Matrix.multiplyMV(out, 0, inverse, 0, floatArrayOf(x, y, z, 1f), 0)
+        return floatArrayOf(out[0] / out[3], out[1] / out[3], out[2] / out[3])
     }
 
     private fun addItems(target: Placed, items: List<Map<String, Any?>>, tagName: String?) {

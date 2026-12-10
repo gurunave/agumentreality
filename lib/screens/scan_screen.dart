@@ -63,6 +63,12 @@ class _ScanScreenState extends State<ScanScreen> {
   late bool _decorating = widget.startDecorating;
   Ornament3d _ornament = kOrnaments3d.first;
   late final List<Sticker> _stickers = [...widget.initialStickers];
+
+  /// The ornament that drags, pinches and the buttons act on.
+  int? _selected;
+  double _gestureSize = 64;
+  double _gestureRotation = 0;
+  Offset _gestureGrip = Offset.zero;
   late int _storyTrigger = widget.startStory ? 1 : 0;
   late bool _storyPlaying = widget.startStory;
 
@@ -133,20 +139,84 @@ class _ScanScreenState extends State<ScanScreen> {
     _applySettings();
   }
 
-  void _placeOrnament(Offset screenPosition, Size size) {
-    final random = math.Random();
+  /// A tap on an ornament picks it; a tap anywhere else adds a new one.
+  void _onDecorateTap(Offset screenPosition, Size size) {
+    final world = _tracker.toWorld(screenPosition, size);
     HapticFeedback.selectionClick();
+    for (var i = _stickers.length - 1; i >= 0; i--) {
+      final s = _stickers[i];
+      if ((s.position - world).distance < s.size * 0.6) {
+        setState(() => _selected = i);
+        return;
+      }
+    }
+    final random = math.Random();
     setState(() {
       _stickers.add(
         Sticker(
           model: _ornament.id,
-          position: _tracker.toWorld(screenPosition, size),
+          position: world,
           size:
               (58 + random.nextDouble() * 16) *
               (_ornament.size / 0.2).clamp(1.0, 1.7),
-          rotation: (random.nextDouble() - 0.5) * 0.4,
+          rotation: (random.nextDouble() - 0.5) * 0.2,
         ),
       );
+      _selected = _stickers.length - 1;
+    });
+  }
+
+  Sticker? get _selectedSticker {
+    final i = _selected;
+    return i != null && i < _stickers.length ? _stickers[i] : null;
+  }
+
+  void _onDecorateGestureStart(ScaleStartDetails details, Size size) {
+    final s = _selectedSticker;
+    if (s == null) return;
+    _gestureSize = s.size;
+    _gestureRotation = s.rotation;
+    // Keep hold of it where the finger landed, so it doesn't jump.
+    _gestureGrip = s.position - _tracker.toWorld(details.localFocalPoint, size);
+  }
+
+  /// One finger moves the picked ornament; two fingers resize and turn it.
+  void _onDecorateGesture(ScaleUpdateDetails details, Size size) {
+    final s = _selectedSticker;
+    if (s == null) return;
+    setState(() {
+      _stickers[_selected!] = details.pointerCount >= 2
+          ? s.copyWith(
+              size: (_gestureSize * details.scale).clamp(24.0, 320.0),
+              rotation: _gestureRotation + details.rotation,
+            )
+          : s.copyWith(
+              position:
+                  _tracker.toWorld(details.localFocalPoint, size) +
+                  _gestureGrip,
+            );
+    });
+  }
+
+  void _nudgeSticker({double scale = 1, double turn = 0}) {
+    final s = _selectedSticker;
+    if (s == null) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _stickers[_selected!] = s.copyWith(
+        size: (s.size * scale).clamp(24.0, 320.0),
+        rotation: s.rotation + turn,
+      );
+    });
+  }
+
+  void _removeSticker() {
+    if (_stickers.isEmpty) return;
+    setState(() {
+      _stickers.removeAt(
+        _selectedSticker != null ? _selected! : _stickers.length - 1,
+      );
+      _selected = _stickers.isEmpty ? null : _stickers.length - 1;
     });
   }
 
@@ -208,7 +278,10 @@ class _ScanScreenState extends State<ScanScreen> {
           case 'recentre':
             _tracker.reset();
           case 'clear':
-            setState(_stickers.clear);
+            setState(() {
+              _stickers.clear();
+              _selected = null;
+            });
         }
       },
       itemBuilder: (context) => [
@@ -288,6 +361,7 @@ class _ScanScreenState extends State<ScanScreen> {
                             tracker: _tracker,
                             decoration: ar ? shown : null,
                             stickers: _stickers,
+                            selectedSticker: _decorating ? _selected : null,
                             storyTrigger: _storyTrigger,
                             onStoryDone: () {
                               if (mounted) {
@@ -310,7 +384,11 @@ class _ScanScreenState extends State<ScanScreen> {
                     GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTapUp: (details) =>
-                          _placeOrnament(details.localPosition, size),
+                          _onDecorateTap(details.localPosition, size),
+                      onScaleStart: (details) =>
+                          _onDecorateGestureStart(details, size),
+                      onScaleUpdate: (details) =>
+                          _onDecorateGesture(details, size),
                     ),
                   if (still == null)
                     SafeArea(
@@ -348,7 +426,10 @@ class _ScanScreenState extends State<ScanScreen> {
                                 selected: _ornament,
                                 onSelect: (g) => setState(() => _ornament = g),
                                 canUndo: _stickers.isNotEmpty,
-                                onUndo: () => setState(_stickers.removeLast),
+                                onUndo: _removeSticker,
+                                onAdjust: _selectedSticker == null
+                                    ? null
+                                    : _nudgeSticker,
                                 busy: _takingPhoto,
                                 onPhoto: _takePhoto,
                                 onDone: () =>
@@ -594,6 +675,7 @@ class _DecoratePanel extends StatelessWidget {
     required this.onSelect,
     required this.canUndo,
     required this.onUndo,
+    required this.onAdjust,
     required this.busy,
     required this.onPhoto,
     required this.onDone,
@@ -603,6 +685,7 @@ class _DecoratePanel extends StatelessWidget {
   final ValueChanged<Ornament3d> onSelect;
   final bool canUndo;
   final VoidCallback onUndo;
+  final void Function({double scale, double turn})? onAdjust;
   final bool busy;
   final VoidCallback onPhoto;
   final VoidCallback onDone;
@@ -619,7 +702,7 @@ class _DecoratePanel extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           const Text(
-            'Pick an ornament, then tap where it should go',
+            'Tap to place. Drag to move, pinch to resize, twist to turn.',
             style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
           ),
           const SizedBox(height: 8),
@@ -627,15 +710,41 @@ class _DecoratePanel extends StatelessWidget {
           const SizedBox(height: 8),
           Row(
             children: [
-              TextButton(
+              IconButton(
+                tooltip: 'Remove',
+                visualDensity: VisualDensity.compact,
                 onPressed: canUndo ? onUndo : null,
-                child: const Text('Undo'),
+                icon: const Icon(Icons.delete_outline),
+              ),
+              IconButton(
+                tooltip: 'Smaller',
+                visualDensity: VisualDensity.compact,
+                onPressed: onAdjust == null
+                    ? null
+                    : () => onAdjust!(scale: 1 / 1.2),
+                icon: const Icon(Icons.remove_circle_outline),
+              ),
+              IconButton(
+                tooltip: 'Bigger',
+                visualDensity: VisualDensity.compact,
+                onPressed: onAdjust == null
+                    ? null
+                    : () => onAdjust!(scale: 1.2),
+                icon: const Icon(Icons.add_circle_outline),
+              ),
+              IconButton(
+                tooltip: 'Turn',
+                visualDensity: VisualDensity.compact,
+                onPressed: onAdjust == null
+                    ? null
+                    : () => onAdjust!(turn: math.pi / 8),
+                icon: const Icon(Icons.rotate_right),
               ),
               const Spacer(),
-              FilledButton.icon(
+              IconButton.filled(
+                tooltip: 'Take photo',
                 onPressed: busy ? null : onPhoto,
                 icon: const Icon(Icons.photo_camera),
-                label: Text(busy ? 'Saving…' : 'Take photo'),
               ),
               const Spacer(),
               TextButton(onPressed: onDone, child: const Text('Done')),

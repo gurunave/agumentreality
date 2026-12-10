@@ -108,3 +108,24 @@ class OrnamentArt {
     }
   }
 }
+
+/// How an ornament moves when it is drawn flat on the camera view.
+enum OrnamentMotion { spin, hop, bob, swing }
+
+OrnamentMotion ornamentMotion(String id) => switch (id) {
+  'star' || 'snowflake' => OrnamentMotion.spin,
+  'santa' ||
+  'reindeer' ||
+  'gingerbread' ||
+  'gift' ||
+  'snowman' ||
+  'penguin' => OrnamentMotion.hop,
+  'angel' ||
+  'snowglobe' ||
+  'sleigh' ||
+  'gifts' ||
+  'drum' ||
+  'candle' ||
+  'tree' => OrnamentMotion.bob,
+  _ => OrnamentMotion.swing,
+};
