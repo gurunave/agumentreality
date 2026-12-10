@@ -1,0 +1,65 @@
+{
+  "_readme": "Starter entries shown on first launch. Replace the placeholder text with the real details. 'photos' are optional reference photos in assets/decorations/photos/ (file names only). People can also add, edit and teach decorations inside the app.",
+  "categories": [
+    "Bay Decoration",
+    "Handmade Christmas Craft",
+    "Snowman",
+    "Eco-Friendly Christmas Tree"
+  ],
+  "decorations": [
+    {
+      "id": "rnd-sw-bay",
+      "name": "Our festive bay",
+      "category": "Bay Decoration",
+      "team": "R&D Software Development",
+      "location": "Hadash 2nd Floor",
+      "description": "Placeholder. Describe the theme of the bay and how the team put it together.",
+      "materials": [
+        { "name": "Old newspaper streamers", "recycled": true, "note": "Placeholder. Say where the material came from." },
+        { "name": "Cardboard from delivery boxes", "recycled": true, "note": "Placeholder" },
+        { "name": "Reusable ribbon", "recycled": false, "note": "Placeholder" }
+      ],
+      "photos": []
+    },
+    {
+      "id": "rnd-sw-craft",
+      "name": "Our handmade craft",
+      "category": "Handmade Christmas Craft",
+      "team": "R&D Software Development",
+      "location": "Hadash 2nd Floor",
+      "description": "Placeholder. What is the craft and who made it?",
+      "materials": [
+        { "name": "Scrap paper", "recycled": true, "note": "Placeholder" },
+        { "name": "Jute twine", "recycled": false, "note": "Placeholder" }
+      ],
+      "photos": []
+    },
+    {
+      "id": "rnd-sw-snowman",
+      "name": "Our snowman",
+      "category": "Snowman",
+      "team": "R&D Software Development",
+      "location": "Hadash 2nd Floor",
+      "description": "Placeholder. How was the snowman built?",
+      "materials": [
+        { "name": "Used paper cups", "recycled": true, "note": "Placeholder" },
+        { "name": "Cotton (under 100 g)", "recycled": false, "note": "Placeholder" }
+      ],
+      "photos": []
+    },
+    {
+      "id": "rnd-sw-tree",
+      "name": "Our eco-friendly tree",
+      "category": "Eco-Friendly Christmas Tree",
+      "team": "R&D Software Development",
+      "location": "Hadash 2nd Floor",
+      "description": "Placeholder. What is the theme of the tree?",
+      "materials": [
+        { "name": "Empty plastic bottles", "recycled": true, "note": "Placeholder" },
+        { "name": "Scrap PCB ornaments", "recycled": true, "note": "Placeholder" },
+        { "name": "Handmade paper stars", "recycled": true, "note": "Placeholder" }
+      ],
+      "photos": []
+    }
+  ]
+}
