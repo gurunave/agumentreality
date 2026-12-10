@@ -14,9 +14,10 @@ import 'detail_screen.dart';
 
 /// Home screen: live camera with an info card over the recognised decoration.
 class ScanScreen extends StatefulWidget {
-  const ScanScreen({super.key, required this.services});
+  const ScanScreen({super.key, required this.services, this.feedBuilder});
 
   final AppServices services;
+  final FeedBuilder? feedBuilder;
 
   @override
   State<ScanScreen> createState() => _ScanScreenState();
@@ -77,10 +78,11 @@ class _ScanScreenState extends State<ScanScreen> {
             fit: StackFit.expand,
             children: [
               if (_cameraOn)
-                CameraFeed(
-                  embedder: services.embedder,
-                  onEmbedding: _onEmbedding,
-                )
+                widget.feedBuilder?.call(_onEmbedding) ??
+                    CameraFeed(
+                      embedder: services.embedder,
+                      onEmbedding: _onEmbedding,
+                    )
               else
                 const ColoredBox(color: kPineDeep),
               Reticle(

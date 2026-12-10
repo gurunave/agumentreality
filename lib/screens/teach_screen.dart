@@ -15,9 +15,11 @@ class TeachScreen extends StatefulWidget {
     super.key,
     required this.services,
     required this.decorationId,
+    this.feedBuilder,
   });
 
   final AppServices services;
+  final FeedBuilder? feedBuilder;
   final String decorationId;
 
   @override
@@ -27,6 +29,12 @@ class TeachScreen extends StatefulWidget {
 class _TeachScreenState extends State<TeachScreen> {
   Float32List? _latest;
   bool _flash = false;
+
+  void _onShot(Float32List embedding) {
+    final first = _latest == null;
+    _latest = embedding;
+    if (first && mounted) setState(() {});
+  }
 
   Future<void> _capture() async {
     final latest = _latest;
@@ -48,14 +56,8 @@ class _TeachScreenState extends State<TeachScreen> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          CameraFeed(
-            embedder: services.embedder,
-            onEmbedding: (e) {
-              final first = _latest == null;
-              _latest = e;
-              if (first && mounted) setState(() {});
-            },
-          ),
+          widget.feedBuilder?.call(_onShot) ??
+              CameraFeed(embedder: services.embedder, onEmbedding: _onShot),
           const Reticle(color: kGold),
           IgnorePointer(
             child: AnimatedOpacity(
@@ -116,8 +118,10 @@ class _TeachScreenState extends State<TeachScreen> {
                               style: const TextStyle(fontSize: 15),
                             ),
                             const SizedBox(height: 12),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
+                            Wrap(
+                              alignment: WrapAlignment.center,
+                              spacing: 8,
+                              runSpacing: 8,
                               children: [
                                 if (taught > 0) ...[
                                   OutlinedButton(
@@ -125,7 +129,6 @@ class _TeachScreenState extends State<TeachScreen> {
                                         .removeLastTaught(widget.decorationId),
                                     child: const Text('Undo last'),
                                   ),
-                                  const SizedBox(width: 12),
                                 ],
                                 FilledButton.icon(
                                   onPressed: _latest == null ? null : _capture,
@@ -133,7 +136,6 @@ class _TeachScreenState extends State<TeachScreen> {
                                   label: const Text('Save shot'),
                                 ),
                                 if (taught > 0) ...[
-                                  const SizedBox(width: 12),
                                   TextButton(
                                     onPressed: () =>
                                         Navigator.of(context).pop(),

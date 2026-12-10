@@ -9,6 +9,9 @@ import '../services/embedder.dart';
 import '../services/frame_converter.dart';
 import '../theme.dart';
 
+/// Builds a stand-in for the camera, used to render preview screenshots.
+typedef FeedBuilder = Widget Function(ValueChanged<Float32List> onEmbedding);
+
 /// Full-screen live camera view that reports a fingerprint of what the
 /// camera sees a few times a second.
 class CameraFeed extends StatefulWidget {
