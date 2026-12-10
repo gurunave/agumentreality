@@ -93,15 +93,28 @@ class DecorationStore extends ChangeNotifier {
     await _persist();
   }
 
+  Map<String, dynamic> exportJson() => {
+    'categories': categories,
+    'decorations': [for (final d in _items) d.toJson()],
+  };
+
+  /// Adds the decorations in [data], replacing any with the same id.
+  Future<void> importData(DecorationData data) async {
+    for (final d in data.decorations) {
+      final index = _items.indexWhere((e) => e.id == d.id);
+      if (index >= 0) {
+        _items[index] = d;
+      } else {
+        _items.add(d);
+      }
+    }
+    await _persist();
+  }
+
   String newId() => 'decor-${DateTime.now().millisecondsSinceEpoch}';
 
   Future<void> _persist() async {
     notifyListeners();
-    await _file?.writeAsString(
-      jsonEncode({
-        'categories': categories,
-        'decorations': [for (final d in _items) d.toJson()],
-      }),
-    );
+    await _file?.writeAsString(jsonEncode(exportJson()));
   }
 }

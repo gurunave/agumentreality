@@ -29,7 +29,7 @@ jobs:
       - run: flutter test
       # The release build is signed with the debug key from the Flutter
       # template, which is fine for installing on office phones.
-      - run: flutter build apk --release
+      - run: flutter build apk --release --target-platform android-arm64
       - uses: actions/upload-artifact@v4
         with:
           name: decor-lens-apk

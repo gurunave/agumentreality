@@ -9,6 +9,8 @@ import 'package:material_ui/material_ui.dart';
 import '../app_services.dart';
 import '../ar/ar_scene.dart';
 import '../ar/glyphs.dart';
+import '../ar/models3d.dart';
+import '../widgets/ornament_picker.dart';
 import '../ar/motion.dart';
 import '../models/decoration.dart';
 import '../services/matcher.dart';
@@ -59,7 +61,7 @@ class _ScanScreenState extends State<ScanScreen> {
   bool _cameraOn = true;
 
   late bool _decorating = widget.startDecorating;
-  Glyph _ornament = kOrnaments.first;
+  Ornament3d _ornament = kOrnaments3d.first;
   late final List<Sticker> _stickers = [...widget.initialStickers];
   late int _storyTrigger = widget.startStory ? 1 : 0;
   late bool _storyPlaying = widget.startStory;
@@ -137,9 +139,11 @@ class _ScanScreenState extends State<ScanScreen> {
     setState(() {
       _stickers.add(
         Sticker(
-          glyph: _ornament,
+          model: _ornament.id,
           position: _tracker.toWorld(screenPosition, size),
-          size: 58 + random.nextDouble() * 16,
+          size:
+              (58 + random.nextDouble() * 16) *
+              (_ornament.size / 0.2).clamp(1.0, 1.7),
           rotation: (random.nextDouble() - 0.5) * 0.4,
         ),
       );
@@ -595,8 +599,8 @@ class _DecoratePanel extends StatelessWidget {
     required this.onDone,
   });
 
-  final Glyph selected;
-  final ValueChanged<Glyph> onSelect;
+  final Ornament3d selected;
+  final ValueChanged<Ornament3d> onSelect;
   final bool canUndo;
   final VoidCallback onUndo;
   final bool busy;
@@ -619,32 +623,7 @@ class _DecoratePanel extends StatelessWidget {
             style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
           ),
           const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              for (final g in kOrnaments)
-                GestureDetector(
-                  onTap: () => onSelect(g),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    width: 46,
-                    height: 46,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: g == selected
-                          ? kPine.withValues(alpha: 0.14)
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: g == selected ? kPine : Colors.transparent,
-                        width: 2,
-                      ),
-                    ),
-                    child: GlyphIcon(g, size: 32),
-                  ),
-                ),
-            ],
-          ),
+          OrnamentPicker(selected: selected, onSelect: onSelect),
           const SizedBox(height: 8),
           Row(
             children: [

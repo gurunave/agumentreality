@@ -34,6 +34,10 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            // Keep every class: the 3D engine (Filament, ARCore) is reached
+            // through JNI and has not been tested with code shrinking.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }

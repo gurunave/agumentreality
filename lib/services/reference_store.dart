@@ -96,18 +96,33 @@ class ReferenceStore extends ChangeNotifier {
     await _persist();
   }
 
+  /// Taught shots as JSON, for copying to another device.
+  Map<String, dynamic> exportJson() => {
+    for (final entry in _taught.entries)
+      entry.key: [
+        for (final shot in entry.value)
+          base64Encode(
+            shot.buffer.asUint8List(shot.offsetInBytes, shot.lengthInBytes),
+          ),
+      ],
+  };
+
+  /// Replaces the taught shots of every decoration named in [json].
+  Future<void> importJson(Map<String, dynamic> json) async {
+    json.forEach((id, shots) {
+      _taught[id] = [
+        for (final s in shots as List)
+          Float32List.fromList(
+            Uint8List.fromList(base64Decode(s as String)).buffer
+                .asFloat32List(),
+          ),
+      ];
+    });
+    await _persist();
+  }
+
   Future<void> _persist() async {
     notifyListeners();
-    await _file?.writeAsString(
-      jsonEncode({
-        for (final entry in _taught.entries)
-          entry.key: [
-            for (final shot in entry.value)
-              base64Encode(
-                shot.buffer.asUint8List(shot.offsetInBytes, shot.lengthInBytes),
-              ),
-          ],
-      }),
-    );
+    await _file?.writeAsString(jsonEncode(exportJson()));
   }
 }

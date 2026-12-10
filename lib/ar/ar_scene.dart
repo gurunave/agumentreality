@@ -7,18 +7,20 @@ import '../models/decoration.dart';
 import '../theme.dart';
 import '../widgets/reticle.dart';
 import 'glyphs.dart';
+import 'models3d.dart';
 import 'motion.dart';
 
 /// An ornament a visitor placed on the camera view.
 class Sticker {
   const Sticker({
-    required this.glyph,
+    required this.model,
     required this.position,
     this.size = 64,
     this.rotation = 0,
   });
 
-  final Glyph glyph;
+  /// Id of an [Ornament3d].
+  final String model;
 
   /// Position in the scene (see [MotionTracker.toWorld]).
   final Offset position;
@@ -72,6 +74,7 @@ class _ArSceneState extends State<ArScene> with SingleTickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
+    OrnamentArt.load();
     _ticker = createTicker((elapsed) {
       _time.value = elapsed.inMicroseconds / 1e6;
       final storyAt = _storyAt;
@@ -564,7 +567,32 @@ class _EffectsPainter extends CustomPainter {
         ),
         Paint()..color = const Color(0x33000000),
       );
-      paintGlyph(canvas, s.glyph, s.position, s.size, rotation: s.rotation);
+      final image = OrnamentArt.image(s.model);
+      if (image == null) {
+        paintGlyph(
+          canvas,
+          Glyph.star,
+          s.position,
+          s.size,
+          rotation: s.rotation,
+        );
+        continue;
+      }
+      canvas.save();
+      canvas.translate(s.position.dx, s.position.dy);
+      canvas.rotate(s.rotation);
+      paintImage(
+        canvas: canvas,
+        rect: Rect.fromCenter(
+          center: Offset.zero,
+          width: s.size * 1.15,
+          height: s.size * 1.15,
+        ),
+        image: image,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.medium,
+      );
+      canvas.restore();
     }
   }
 

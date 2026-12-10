@@ -11,6 +11,8 @@ import '../app_services.dart';
 import '../ar/ar_scene.dart';
 import '../ar/boards.dart';
 import '../ar/glyphs.dart';
+import '../ar/models3d.dart';
+import '../widgets/ornament_picker.dart';
 import '../models/decoration.dart';
 import '../theme.dart';
 import 'photo_screen.dart';
@@ -59,7 +61,7 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
   bool _storyPlaying = false;
   Timer? _storyTimer;
   bool _decorating = false;
-  Glyph _ornament = kOrnaments.first;
+  Ornament3d _ornament = kOrnaments3d.first;
   final List<int> _ornamentIds = [];
   bool _busy = false;
 
@@ -230,10 +232,8 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
       'items': [
         {
           'kind': 'model',
-          'asset': 'assets/models3d/${_ornament.name}.glb',
-          'size': _ornament == Glyph.snowman || _ornament == Glyph.gift
-              ? 0.3
-              : 0.2,
+          'asset': _ornament.model,
+          'size': _ornament.size,
           'x': 0.0,
           'y': 0.0,
           'z': 0.0,
@@ -261,9 +261,9 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
         _storyPlaying) {
       return;
     }
-    final glyphs = <Glyph>{
-      for (final m in storyMaterials(decoration)) glyphForMaterial(m.name),
-    }.take(3).toList();
+    final glyphs = <String>{
+      for (final m in storyMaterials(decoration)) rawModelFor(m.name),
+    }.take(4).toList();
     if (glyphs.isEmpty) return;
     final s = _size.metres;
     await view.invokeMethod('addItems', {
@@ -273,7 +273,7 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
         for (var i = 0; i < glyphs.length; i++)
           {
             'kind': 'model',
-            'asset': 'assets/models3d/story_${glyphs[i].name}.glb',
+            'asset': 'assets/models3d/story_${glyphs[i]}.glb',
             'size': s,
             // Piles sit side by side in front of the decoration.
             'x': (i - (glyphs.length - 1) / 2) * s * 0.45,
@@ -471,33 +471,12 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
       ];
     } else if (_decorating) {
       children = [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            for (final g in kOrnaments)
-              GestureDetector(
-                onTap: () {
-                  setState(() => _ornament = g);
-                  _armOrnament();
-                },
-                child: Container(
-                  width: 46,
-                  height: 46,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: g == _ornament
-                        ? kPine.withValues(alpha: 0.14)
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: g == _ornament ? kPine : Colors.transparent,
-                      width: 2,
-                    ),
-                  ),
-                  child: GlyphIcon(g, size: 32),
-                ),
-              ),
-          ],
+        OrnamentPicker(
+          selected: _ornament,
+          onSelect: (o) {
+            setState(() => _ornament = o);
+            _armOrnament();
+          },
         ),
         const SizedBox(height: 8),
         Row(

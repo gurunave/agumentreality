@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_services.dart';
 import '../models/decoration.dart';
+import '../services/backup.dart';
 import '../theme.dart';
 import 'detail_screen.dart';
 import 'edit_screen.dart';
@@ -15,7 +16,28 @@ class DecorationsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Decorations')),
+      appBar: AppBar(
+        title: const Text('Decorations'),
+        actions: [
+          PopupMenuButton<String>(
+            tooltip: 'Copy to another device',
+            icon: const Icon(Icons.devices),
+            onSelected: (value) => value == 'send'
+                ? _sendBackup(context, services)
+                : _loadBackup(context, services),
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'send',
+                child: Text('Send everything to another device'),
+              ),
+              PopupMenuItem(
+                value: 'load',
+                child: Text('Load a file from another device'),
+              ),
+            ],
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => Navigator.of(context).push(
           MaterialPageRoute<void>(
@@ -118,6 +140,28 @@ class _DecorationTile extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+Future<void> _sendBackup(BuildContext context, AppServices services) async {
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    await shareBackup(services);
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text('Could not share: $e')));
+  }
+}
+
+Future<void> _loadBackup(BuildContext context, AppServices services) async {
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    final summary = await pickAndRestoreBackup(services);
+    if (summary == null) return;
+    messenger.showSnackBar(SnackBar(content: Text(summary)));
+  } catch (e) {
+    messenger.showSnackBar(
+      const SnackBar(content: Text('That file is not a Decor Lens data file.')),
     );
   }
 }

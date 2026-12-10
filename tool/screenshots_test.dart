@@ -10,7 +10,6 @@ import 'dart:ui' as ui;
 
 import 'package:decor_lens/app_services.dart';
 import 'package:decor_lens/ar/ar_scene.dart';
-import 'package:decor_lens/ar/glyphs.dart';
 import 'package:decor_lens/ar/motion.dart';
 import 'package:decor_lens/models/decoration.dart';
 import 'package:decor_lens/screens/decorations_screen.dart';
@@ -432,23 +431,23 @@ void main() {
         0,
         decorating: true,
         stickers: const [
-          Sticker(glyph: Glyph.star, position: Offset(180, 150), size: 70),
+          Sticker(model: 'star', position: Offset(180, 150), size: 70),
           Sticker(
-            glyph: Glyph.bauble,
+            model: 'bauble',
             position: Offset(112, 372),
             size: 56,
             rotation: 0.2,
           ),
           Sticker(
-            glyph: Glyph.bell,
+            model: 'bell',
             position: Offset(250, 318),
             size: 54,
             rotation: -0.2,
           ),
-          Sticker(glyph: Glyph.gift, position: Offset(76, 520), size: 72),
-          Sticker(glyph: Glyph.snowman, position: Offset(292, 500), size: 96),
+          Sticker(model: 'gift', position: Offset(76, 520), size: 72),
+          Sticker(model: 'snowman', position: Offset(292, 500), size: 96),
           Sticker(
-            glyph: Glyph.candy,
+            model: 'candy',
             position: Offset(220, 420),
             size: 50,
             rotation: 0.3,
