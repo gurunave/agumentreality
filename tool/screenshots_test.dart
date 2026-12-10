@@ -9,10 +9,14 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:decor_lens/app_services.dart';
+import 'package:decor_lens/ar/ar_scene.dart';
+import 'package:decor_lens/ar/glyphs.dart';
+import 'package:decor_lens/ar/motion.dart';
 import 'package:decor_lens/models/decoration.dart';
 import 'package:decor_lens/screens/decorations_screen.dart';
 import 'package:decor_lens/screens/detail_screen.dart';
 import 'package:decor_lens/screens/edit_screen.dart';
+import 'package:decor_lens/screens/pin_screen.dart';
 import 'package:decor_lens/screens/scan_screen.dart';
 import 'package:decor_lens/screens/teach_screen.dart';
 import 'package:decor_lens/services/decoration_store.dart';
@@ -289,6 +293,8 @@ Future<AppServices> _sampleServices() async {
     Decor(
       id: 'tree',
       name: 'The bottle tree',
+      impactValue: 28,
+      impactLabel: 'bottles saved from landfill',
       category: 'Eco-Friendly Christmas Tree',
       team: team,
       location: where,
@@ -335,7 +341,12 @@ Future<AppServices> _sampleServices() async {
 void main() {
   final boundaryKey = GlobalKey();
 
-  Future<void> shoot(WidgetTester tester, String name, Widget screen) async {
+  Future<void> shoot(
+    WidgetTester tester,
+    String name,
+    Widget screen, {
+    Duration wait = const Duration(seconds: 3),
+  }) async {
     tester.view.physicalSize = const Size(1080, 2340);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
@@ -350,7 +361,8 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(wait);
     await tester.runAsync(() async {
       final boundary =
           boundaryKey.currentContext!.findRenderObject()!
@@ -371,56 +383,109 @@ void main() {
     final services = await _sampleServices();
     final tree = services.decorations.byId('tree')!;
 
+    final tracker = MotionTracker(useSensor: false);
+    Widget scan(
+      _Scene scene,
+      int? axis, {
+      bool story = false,
+      bool decorating = false,
+      List<Sticker> stickers = const [],
+    }) => ScanScreen(
+      services: services,
+      tracker: tracker,
+      startStory: story,
+      startDecorating: decorating,
+      initialStickers: stickers,
+      feedBuilder: (cb) => _FakeCamera(
+        scene: scene,
+        embedding: axis == null ? null : _vec(axis),
+        onEmbedding: axis == null ? null : cb,
+      ),
+    );
+
+    await shoot(tester, '1-scan-looking', scan(_Scene.tree, null));
+    await shoot(tester, '2-tree-labels-snow-bubble', scan(_Scene.tree, 0));
+    await shoot(tester, '3-snowman-recognised', scan(_Scene.snowman, 1));
     await shoot(
       tester,
-      '1-scan-looking',
-      ScanScreen(
+      '4-story-a-waste-pile',
+      scan(_Scene.tree, 0, story: true),
+      wait: const Duration(milliseconds: 2300),
+    );
+    await shoot(
+      tester,
+      '5-story-b-coming-together',
+      scan(_Scene.tree, 0, story: true),
+      wait: const Duration(milliseconds: 3900),
+    );
+    await shoot(
+      tester,
+      '6-story-c-reveal',
+      scan(_Scene.tree, 0, story: true),
+      wait: const Duration(milliseconds: 5650),
+    );
+    await shoot(
+      tester,
+      '7-decorate-mode',
+      scan(
+        _Scene.tree,
+        0,
+        decorating: true,
+        stickers: const [
+          Sticker(glyph: Glyph.star, position: Offset(180, 150), size: 70),
+          Sticker(
+            glyph: Glyph.bauble,
+            position: Offset(112, 372),
+            size: 56,
+            rotation: 0.2,
+          ),
+          Sticker(
+            glyph: Glyph.bell,
+            position: Offset(250, 318),
+            size: 54,
+            rotation: -0.2,
+          ),
+          Sticker(glyph: Glyph.gift, position: Offset(76, 520), size: 72),
+          Sticker(glyph: Glyph.snowman, position: Offset(292, 500), size: 96),
+          Sticker(
+            glyph: Glyph.candy,
+            position: Offset(220, 420),
+            size: 50,
+            rotation: 0.3,
+          ),
+        ],
+      ),
+    );
+    await shoot(
+      tester,
+      '8-place-labels',
+      PinScreen(
         services: services,
+        decorationId: 'tree',
         feedBuilder: (cb) => const _FakeCamera(scene: _Scene.tree),
       ),
     );
+    services.settings.arEffects = false;
+    await shoot(tester, '9-effects-off-card', scan(_Scene.tree, 0));
+    services.settings.arEffects = true;
     await shoot(
       tester,
-      '2-scan-tree-recognised',
-      ScanScreen(
-        services: services,
-        feedBuilder: (cb) => _FakeCamera(
-          scene: _Scene.tree,
-          embedding: _vec(0),
-          onEmbedding: cb,
-        ),
-      ),
-    );
-    await shoot(
-      tester,
-      '3-scan-snowman-recognised',
-      ScanScreen(
-        services: services,
-        feedBuilder: (cb) => _FakeCamera(
-          scene: _Scene.snowman,
-          embedding: _vec(1),
-          onEmbedding: cb,
-        ),
-      ),
-    );
-    await shoot(
-      tester,
-      '4-full-story',
+      '10-full-story',
       DetailScreen(services: services, decorationId: 'tree'),
     );
     await shoot(
       tester,
-      '5-decorations-list',
+      '11-decorations-list',
       DecorationsScreen(services: services),
     );
     await shoot(
       tester,
-      '6-edit-decoration',
+      '12-edit-decoration',
       EditScreen(services: services, existing: tree),
     );
     await shoot(
       tester,
-      '7-teach-the-camera',
+      '13-teach-the-camera',
       TeachScreen(
         services: services,
         decorationId: 'snowman',

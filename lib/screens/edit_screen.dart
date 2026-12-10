@@ -8,11 +8,13 @@ class _MaterialDraft {
   _MaterialDraft([MaterialItem? item])
     : name = TextEditingController(text: item?.name ?? ''),
       note = TextEditingController(text: item?.note ?? ''),
-      recycled = item?.recycled ?? true;
+      recycled = item?.recycled ?? true,
+      pin = item?.pin;
 
   final TextEditingController name;
   final TextEditingController note;
   bool recycled;
+  final Offset? pin;
 
   void dispose() {
     name.dispose();
@@ -41,6 +43,12 @@ class _EditScreenState extends State<EditScreen> {
   late final _description = TextEditingController(
     text: widget.existing?.description ?? '',
   );
+  late final _impactValue = TextEditingController(
+    text: widget.existing?.impactValue?.toString() ?? '',
+  );
+  late final _impactLabel = TextEditingController(
+    text: widget.existing?.impactLabel ?? '',
+  );
   late String? _category = widget.existing?.category;
   late final List<_MaterialDraft> _materials = [
     for (final m in widget.existing?.materials ?? const <MaterialItem>[])
@@ -49,7 +57,14 @@ class _EditScreenState extends State<EditScreen> {
 
   @override
   void dispose() {
-    for (final c in [_name, _team, _location, _description]) {
+    for (final c in [
+      _name,
+      _team,
+      _location,
+      _description,
+      _impactValue,
+      _impactLabel,
+    ]) {
       c.dispose();
     }
     for (final m in _materials) {
@@ -76,9 +91,12 @@ class _EditScreenState extends State<EditScreen> {
                 name: m.name.text.trim(),
                 recycled: m.recycled,
                 note: m.note.text.trim(),
+                pin: m.pin,
               ),
         ],
         photos: widget.existing?.photos ?? const [],
+        impactValue: num.tryParse(_impactValue.text.trim()),
+        impactLabel: _impactLabel.text.trim(),
       ),
     );
     if (mounted) Navigator.of(context).pop();
@@ -149,6 +167,46 @@ class _EditScreenState extends State<EditScreen> {
                 labelText: 'Story',
                 alignLabelWithHint: true,
               ),
+            ),
+            const SizedBox(height: 26),
+            const Text(
+              'Eco headline',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Optional. A number that floats above the decoration, such as 28 '
+              '"bottles saved from landfill". Left empty, it shows the share of '
+              'recycled materials.',
+            ),
+            const SizedBox(height: 10),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 96,
+                  child: TextFormField(
+                    controller: _impactValue,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(labelText: 'Number'),
+                    validator: (v) =>
+                        (v == null ||
+                            v.trim().isEmpty ||
+                            num.tryParse(v.trim()) != null)
+                        ? null
+                        : 'Digits only',
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextFormField(
+                    controller: _impactLabel,
+                    decoration: const InputDecoration(
+                      labelText: 'What it counts',
+                    ),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 26),
             const Text(

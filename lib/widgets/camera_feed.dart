@@ -25,11 +25,12 @@ class CameraFeed extends StatefulWidget {
   final ValueChanged<Float32List> onEmbedding;
 
   @override
-  State<CameraFeed> createState() => _CameraFeedState();
+  State<CameraFeed> createState() => CameraFeedState();
 }
 
-class _CameraFeedState extends State<CameraFeed> with WidgetsBindingObserver {
+class CameraFeedState extends State<CameraFeed> with WidgetsBindingObserver {
   CameraController? _controller;
+  CameraDescription? _camera;
   String? _error;
   bool _busy = false;
   bool _starting = false;
@@ -91,6 +92,7 @@ class _CameraFeedState extends State<CameraFeed> with WidgetsBindingObserver {
         await controller.dispose();
         return;
       }
+      _camera = camera;
       await controller.startImageStream((image) => _onFrame(image, camera));
       setState(() {
         _controller = controller;
@@ -105,6 +107,33 @@ class _CameraFeedState extends State<CameraFeed> with WidgetsBindingObserver {
       });
     } finally {
       _starting = false;
+    }
+  }
+
+  /// Takes a full-resolution photo (JPEG bytes), or null if it failed.
+  /// Recognition pauses for a moment while the photo is taken.
+  Future<Uint8List?> takePhoto() async {
+    final controller = _controller;
+    final camera = _camera;
+    if (controller == null || camera == null) return null;
+    try {
+      if (controller.value.isStreamingImages) {
+        await controller.stopImageStream();
+      }
+      final file = await controller.takePicture();
+      return await file.readAsBytes();
+    } catch (e) {
+      debugPrint('Photo failed: $e');
+      return null;
+    } finally {
+      try {
+        if (identical(controller, _controller) &&
+            !controller.value.isStreamingImages) {
+          await controller.startImageStream((image) => _onFrame(image, camera));
+        }
+      } catch (e) {
+        debugPrint('Could not resume the camera stream: $e');
+      }
     }
   }
 

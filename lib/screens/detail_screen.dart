@@ -5,6 +5,7 @@ import '../config.dart';
 import '../theme.dart';
 import '../widgets/materials_view.dart';
 import 'edit_screen.dart';
+import 'pin_screen.dart';
 import 'teach_screen.dart';
 
 /// The full story of one decoration.
@@ -185,6 +186,19 @@ class DetailScreen extends StatelessWidget {
                           icon: const Icon(Icons.center_focus_strong),
                           label: const Text('Teach the camera'),
                         ),
+                        if (d.materials.isNotEmpty)
+                          OutlinedButton.icon(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => PinScreen(
+                                  services: services,
+                                  decorationId: d.id,
+                                ),
+                              ),
+                            ),
+                            icon: const Icon(Icons.push_pin_outlined),
+                            label: const Text('Place material labels'),
+                          ),
                         if (taught > 0)
                           OutlinedButton(
                             onPressed: () =>
