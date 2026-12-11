@@ -1,6 +1,7 @@
 package com.elmeasure.decor_lens
 
 import android.media.AudioAttributes
+import android.media.MediaPlayer
 import android.media.SoundPool
 import android.speech.tts.TextToSpeech
 import android.util.Log
@@ -16,6 +17,59 @@ class MainActivity : FlutterActivity() {
     private val sounds = mutableMapOf<String, Int>()
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var music: MediaPlayer? = null
+    private var musicOn = false
+
+    /** Copies a bundled sound to a real file, which the players need. */
+    private fun soundFile(name: String): File {
+        val key = FlutterInjector.instance().flutterLoader()
+            .getLookupKeyForAsset("assets/sounds/$name.wav")
+        val file = File(cacheDir, "sound_$name.wav")
+        assets.open(key).use { input -> file.outputStream().use { input.copyTo(it) } }
+        return file
+    }
+
+    private fun setMusic(on: Boolean) {
+        musicOn = on
+        try {
+            if (!on) {
+                music?.pause()
+                return
+            }
+            val player = music ?: MediaPlayer().also { created ->
+                created.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build(),
+                )
+                created.setDataSource(soundFile("music").path)
+                created.isLooping = true
+                created.setVolume(0.3f, 0.3f)
+                created.prepare()
+                music = created
+            }
+            if (!player.isPlaying) player.start()
+        } catch (e: Exception) {
+            Log.w("DecorLens", "music failed", e)
+            music = null
+        }
+    }
+
+    override fun onPause() {
+        try {
+            music?.pause()
+            tts?.stop()
+        } catch (e: Exception) {
+            Log.w("DecorLens", "pause failed", e)
+        }
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (musicOn) setMusic(true)
+    }
 
     /** Plays a short effect from assets/sounds, loading it on first use. */
     private fun playSound(name: String) {
@@ -42,11 +96,7 @@ class MainActivity : FlutterActivity() {
                 return
             }
             if (!name.matches(Regex("[a-z_]+"))) return
-            val key = FlutterInjector.instance().flutterLoader()
-                .getLookupKeyForAsset("assets/sounds/$name.wav")
-            val file = File(cacheDir, "sound_$name.wav")
-            assets.open(key).use { input -> file.outputStream().use { input.copyTo(it) } }
-            sounds[name] = pool.load(file.path, 1)
+            sounds[name] = pool.load(soundFile(name).path, 1)
         } catch (e: Exception) {
             Log.w("DecorLens", "sound $name failed", e)
         }
@@ -74,6 +124,7 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         try {
             tts?.shutdown()
+            music?.release()
             soundPool?.release()
         } catch (e: Exception) {
             Log.w("DecorLens", "cleanup failed", e)
@@ -103,6 +154,10 @@ class MainActivity : FlutterActivity() {
                         call.argument<String>("text") ?: "",
                         (call.argument<Number>("pitch") ?: 1.0).toFloat(),
                     )
+                    result.success(null)
+                }
+                "music" -> {
+                    setMusic(call.argument<Boolean>("on") ?: false)
                     result.success(null)
                 }
                 "stop" -> {

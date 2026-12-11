@@ -68,6 +68,26 @@ String? ecoFact(Decor decoration, math.Random random) {
   return facts.isEmpty ? null : facts[random.nextInt(facts.length)];
 }
 
+/// The decoration's eco story, for reading aloud.
+String narrationFor(Decor d) {
+  final reused = [
+    for (final m in d.materials)
+      if (m.recycled) m.name.toLowerCase(),
+  ];
+  final parts = <String>[
+    d.team.isEmpty ? '${d.name}.' : '${d.name}, by ${d.team}.',
+    if (d.description.isNotEmpty) d.description,
+    if (reused.length == 1) 'It gives a second life to ${reused.first}.',
+    if (reused.length > 1)
+      'It gives a second life to '
+          '${reused.sublist(0, reused.length - 1).join(', ')} '
+          'and ${reused.last}.',
+    if (d.impactValue != null && d.impactLabel.isNotEmpty)
+      'That is ${d.impactValue} ${d.impactLabel}.',
+  ];
+  return parts.join(' ');
+}
+
 Reaction reactionFor(String model, Decor? decoration, [math.Random? random]) {
   final r = random ?? math.Random();
   final (sound, pitch, lines) =
@@ -88,6 +108,9 @@ class Sfx {
       _call('speak', {'text': text, 'pitch': pitch});
 
   static Future<void> stop() => _call('stop', null);
+
+  /// Starts or pauses the background music.
+  static Future<void> music(bool on) => _call('music', {'on': on});
 
   static Future<void> react(Reaction reaction) async {
     await play(reaction.sound);

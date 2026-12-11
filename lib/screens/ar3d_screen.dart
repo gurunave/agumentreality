@@ -458,9 +458,17 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
     try {
       final png = await _view?.invokeMethod<Uint8List>('snapshot');
       if (png != null && mounted) {
-        await Navigator.of(
-          context,
-        ).push(MaterialPageRoute<void>(builder: (_) => PhotoScreen(png: png)));
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => PhotoScreen(
+              png: png,
+              title: _decoration?.name,
+              team:
+                  _decoration?.team ??
+                  widget.services.decorations.items.firstOrNull?.team,
+            ),
+          ),
+        );
       }
     } catch (e) {
       if (mounted) setState(() => _error = "The photo couldn't be taken.");

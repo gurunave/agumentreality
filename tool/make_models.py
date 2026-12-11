@@ -163,7 +163,7 @@ def texture_for(mesh):
     return "grain"
 
 
-def lathe(mesh, profile, segments=20, cap_bottom=True, cap_top=True):
+def lathe(mesh, profile, segments=32, cap_bottom=True, cap_top=True):
     """Spins a list of (radius, y) points around the y axis."""
     verts, faces = [], []
     rings = len(profile)
@@ -190,7 +190,7 @@ def lathe(mesh, profile, segments=20, cap_bottom=True, cap_top=True):
     return mesh.add(verts, faces)
 
 
-def sphere(mesh, centre, radius, segments=20, rings=12):
+def sphere(mesh, centre, radius, segments=28, rings=16):
     profile = []
     for i in range(rings + 1):
         t = math.pi * i / rings
@@ -215,7 +215,7 @@ def box(mesh, lo, hi):
     return mesh.add(verts, faces)
 
 
-def tube(mesh, p0, p1, radius, segments=10):
+def tube(mesh, p0, p1, radius, segments=14):
     """A cylinder between two points."""
     p0, p1 = np.array(p0, float), np.array(p1, float)
     axis = p1 - p0
@@ -257,7 +257,7 @@ def star_prism(mesh, outer, inner, depth, centre_y):
     return mesh.add(verts, faces)
 
 
-def ellipsoid(mesh, centre, radii, segments=16, rings=10):
+def ellipsoid(mesh, centre, radii, segments=24, rings=14):
     tmp = Mesh("#000000")
     sphere(tmp, (0, 0, 0), 1.0, segments, rings)
     verts = [(x * radii[0] + centre[0], y * radii[1] + centre[1], z * radii[2] + centre[2])
@@ -265,7 +265,7 @@ def ellipsoid(mesh, centre, radii, segments=16, rings=10):
     return mesh.add(verts, tmp.f)
 
 
-def torus(mesh, centre, major, minor, axis="z", segments=24, sides=10, arc=2 * math.pi):
+def torus(mesh, centre, major, minor, axis="z", segments=36, sides=12, arc=2 * math.pi):
     """A ring. `axis` is the direction the hole faces."""
     verts, faces = [], []
     closed = abs(arc - 2 * math.pi) < 1e-6
@@ -354,17 +354,33 @@ def m_bell():
 
 def m_snowman():
     white = Mesh("#FFFFFF", roughness=0.9)
-    sphere(white, (0, 0.27, 0), 0.27)
-    sphere(white, (0, 0.62, 0), 0.19)
+    sphere(white, (0, 0.24, 0), 0.24)
+    sphere(white, (0, 0.56, 0), 0.18)
+    sphere(white, (0, 0.8, 0), 0.13)
     black = Mesh("#2A2A2A")
-    lathe(black, [(0.24, 0.76), (0.24, 0.79), (0.14, 0.79), (0.14, 1.0)], 16)
-    sphere(black, (-0.07, 0.66, 0.165), 0.025, 8, 6)
-    sphere(black, (0.07, 0.66, 0.165), 0.025, 8, 6)
+    lathe(black, [(0.17, 0.89), (0.17, 0.915), (0.1, 0.915), (0.1, 1.06), (0.09, 1.07)], 24)
+    for x in (-0.05, 0.05):
+        sphere(black, (x, 0.83, 0.115), 0.02, 10, 8)
+    for k in range(5):
+        a = math.radians(-50 + k * 25)
+        sphere(black, (0.07 * math.sin(a), 0.775 - 0.03 * math.cos(a), 0.12), 0.011, 8, 6)
+    for y, z in ((0.63, 0.165), (0.56, 0.18), (0.49, 0.165), (0.3, 0.235), (0.2, 0.238)):
+        sphere(black, (0, y, z), 0.022, 10, 8)
+    band = lathe(Mesh(RED, roughness=0.9), [(0.102, 0.92), (0.104, 0.94), (0.102, 0.96)], 24,
+                 cap_bottom=False, cap_top=False)
     nose = Mesh("#E8892B")
-    tube(nose, (0, 0.61, 0.17), (0, 0.6, 0.32), 0.03, 8)
-    scarf = lathe(Mesh("#C73A2E"), [(0.2, 0.44), (0.21, 0.47), (0.2, 0.5)], 16,
-                  cap_bottom=False, cap_top=False)
-    return [(white, True), (black, False), (nose, False), (scarf, True)]
+    cone_tmp = Mesh("#000000")
+    lathe(cone_tmp, [(0.03, 0.0), (0.001, 0.16)], 12)
+    nose.add([(x, 0.8 - z * 0.0, 0.12 + y) for x, y, z in cone_tmp.v], cone_tmp.f)
+    scarf = Mesh(RED, roughness=0.9)
+    torus(scarf, (0, 0.69, 0), 0.115, 0.035, axis="y", segments=24, sides=10)
+    box(scarf, (0.05, 0.5, 0.12), (0.11, 0.69, 0.15))
+    twig = Mesh("#6B4423", roughness=0.9)
+    for sx in (-1, 1):
+        tube(twig, (sx * 0.16, 0.6, 0), (sx * 0.42, 0.76, 0.02), 0.012, 8)
+        tube(twig, (sx * 0.34, 0.71, 0.015), (sx * 0.4, 0.84, 0.0), 0.008, 6)
+        tube(twig, (sx * 0.36, 0.725, 0.015), (sx * 0.46, 0.68, 0.05), 0.008, 6)
+    return [(white, True), (black, True), (band, True), (nose, True), (scarf, True), (twig, True)]
 
 
 def m_candy():
@@ -429,8 +445,22 @@ def m_santa():
     sphere(black, (-0.35, 0.22, 0.07), 0.05, 8, 6)
     sphere(black, (0.35, 0.22, 0.07), 0.05, 8, 6)
     gold = box(Mesh("#F3D36B", **GOLD), (-0.045, 0.26, 0.26), (0.045, 0.34, 0.3))
-    nose = sphere(Mesh("#E59A86"), (0, 0.61, 0.14), 0.025, 8, 6)
-    return [(red, True), (skin, True), (white, True), (black, True), (gold, False), (nose, True)]
+    nose = Mesh("#E59A86")
+    sphere(nose, (0, 0.61, 0.14), 0.025, 10, 8)
+    sphere(nose, (-0.085, 0.612, 0.108), 0.024, 10, 8)
+    sphere(nose, (0.085, 0.612, 0.108), 0.024, 10, 8)
+    ellipsoid(white, (-0.05, 0.582, 0.135), (0.06, 0.022, 0.03))
+    ellipsoid(white, (0.05, 0.582, 0.135), (0.06, 0.022, 0.03))
+    ellipsoid(white, (-0.05, 0.672, 0.125), (0.03, 0.01, 0.012))
+    ellipsoid(white, (0.05, 0.672, 0.125), (0.03, 0.01, 0.012))
+    torus(white, (-0.3, 0.3, 0.04), 0.06, 0.022, axis="x", segments=14, sides=8)
+    torus(white, (0.3, 0.3, 0.04), 0.06, 0.022, axis="x", segments=14, sides=8)
+    lathe(white, [(0.04, 0.3), (0.05, 0.42), (0.04, 0.54)], 8)
+    sack = Mesh("#8A5A2B", roughness=0.95, tex="knit")
+    ellipsoid(sack, (0, 0.4, -0.27), (0.17, 0.22, 0.15))
+    ellipsoid(sack, (0, 0.63, -0.25), (0.07, 0.05, 0.06))
+    return [(red, True), (skin, True), (white, True), (black, True), (gold, False), (nose, True),
+            (sack, True)]
 
 
 def m_reindeer():
@@ -454,8 +484,20 @@ def m_reindeer():
         sphere(dark, (sx * 0.04, 0.79, 0.41), 0.017, 6, 4)
     cream = ellipsoid(Mesh("#F1E3C8"), (0, 0.5, -0.33), (0.05, 0.05, 0.04))
     nose = sphere(Mesh("#E0261C", roughness=0.3, emissive=0.4), (0, 0.75, 0.45), 0.04, 10, 8)
-    collar = torus(Mesh(RED), (0, 0.6, 0.2), 0.075, 0.02, axis="y", segments=12, sides=6)
-    return [(brown, True), (dark, True), (cream, True), (nose, True), (collar, True)]
+    cream_m = cream
+    ellipsoid(cream_m, (0, 0.42, 0.17), (0.09, 0.1, 0.07))
+    for x, z in ((-0.07, -0.12), (0.06, -0.2), (0.09, -0.02), (-0.08, 0.02), (0.0, -0.26)):
+        ellipsoid(cream_m, (x, 0.585 - abs(x) * 0.35, z), (0.022, 0.012, 0.022), 10, 6)
+    for sx in (-1, 1):
+        tube(dark, (sx * 0.12, 1.0, 0.22), (sx * 0.2, 1.06, 0.26), 0.011, 6)
+        tube(dark, (sx * 0.07, 0.9, 0.25), (sx * 0.05, 0.96, 0.3), 0.01, 6)
+    collar = Mesh(RED, roughness=0.9)
+    torus(collar, (0, 0.6, 0.2), 0.075, 0.02, axis="y", segments=16, sides=8)
+    ellipsoid(collar, (0, 0.6, -0.05), (0.14, 0.03, 0.15))
+    bells = Mesh("#F3D36B", **GOLD)
+    for a in (-0.7, 0.0, 0.7):
+        sphere(bells, (0.08 * math.sin(a), 0.575, 0.2 + 0.08 * math.cos(a)), 0.022, 10, 8)
+    return [(brown, True), (dark, True), (cream, True), (nose, True), (collar, True), (bells, True)]
 
 
 def m_wreath():

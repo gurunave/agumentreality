@@ -1,41 +1,71 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../ar/glyphs.dart';
 import '../theme.dart';
 
-/// Shows a photo taken in decorate mode and lets the visitor share it.
-class PhotoScreen extends StatelessWidget {
-  const PhotoScreen({super.key, required this.png});
+/// Shows a photo taken in the app inside a "Christmas 2026" frame and lets
+/// the visitor save or share it.
+class PhotoScreen extends StatefulWidget {
+  const PhotoScreen({super.key, required this.png, this.title, this.team});
 
   final Uint8List png;
 
-  Future<void> _share(BuildContext context) async {
+  /// The decoration in the photo, if one was recognised.
+  final String? title;
+  final String? team;
+
+  @override
+  State<PhotoScreen> createState() => _PhotoScreenState();
+}
+
+class _PhotoScreenState extends State<PhotoScreen> {
+  final GlobalKey _frameKey = GlobalKey();
+  bool _framed = true;
+  bool _busy = false;
+
+  Future<void> _share() async {
+    if (_busy) return;
+    setState(() => _busy = true);
     final messenger = ScaffoldMessenger.of(context);
     try {
+      var bytes = widget.png;
+      final boundary = _frameKey.currentContext?.findRenderObject();
+      if (_framed && boundary is RenderRepaintBoundary) {
+        final image = await boundary.toImage(pixelRatio: 3);
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        image.dispose();
+        if (data != null) bytes = data.buffer.asUint8List();
+      }
       final dir = await getTemporaryDirectory();
       final file = File(
-        '${dir.path}/decor-lens-${DateTime.now().millisecondsSinceEpoch}.png',
+        '${dir.path}/christmas-2026-${DateTime.now().millisecondsSinceEpoch}.png',
       );
-      await file.writeAsBytes(png);
+      await file.writeAsBytes(bytes);
       await SharePlus.instance.share(
         ShareParams(
           files: [XFile(file.path, mimeType: 'image/png')],
-          text: 'Made with Decor Lens',
+          text: 'Christmas 2026',
         ),
       );
     } catch (e) {
       messenger.showSnackBar(
         SnackBar(content: Text("The photo couldn't be shared. $e")),
       );
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final photo = Image.memory(widget.png, fit: BoxFit.contain);
     return Scaffold(
       backgroundColor: kPineDeep,
       body: SafeArea(
@@ -44,21 +74,41 @@ class PhotoScreen extends StatelessWidget {
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.all(16),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: Image.memory(png, fit: BoxFit.contain),
+                child: Center(
+                  child: _framed
+                      ? FittedBox(
+                          child: RepaintBoundary(
+                            key: _frameKey,
+                            child: PhotoFrame(
+                              title: widget.title,
+                              team: widget.team,
+                              child: photo,
+                            ),
+                          ),
+                        )
+                      : ClipRRect(
+                          borderRadius: BorderRadius.circular(20),
+                          child: photo,
+                        ),
                 ),
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  OutlinedButton(
-                    style: OutlinedButton.styleFrom(foregroundColor: kCream),
+                  IconButton(
+                    tooltip: 'Back to camera',
+                    color: kCream,
                     onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('Back to camera'),
+                    icon: const Icon(Icons.arrow_back),
+                  ),
+                  const SizedBox(width: 4),
+                  FilterChip(
+                    label: const Text('Frame'),
+                    selected: _framed,
+                    onSelected: (on) => setState(() => _framed = on),
                   ),
                   const SizedBox(width: 12),
                   FilledButton.icon(
@@ -66,7 +116,7 @@ class PhotoScreen extends StatelessWidget {
                       backgroundColor: kCream,
                       foregroundColor: kPine,
                     ),
-                    onPressed: () => _share(context),
+                    onPressed: _busy ? null : _share,
                     icon: const Icon(Icons.ios_share),
                     label: const Text('Save or share'),
                   ),
@@ -75,6 +125,98 @@ class PhotoScreen extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// A festive border with "Christmas 2026" on top and the decoration and team
+/// underneath.
+class PhotoFrame extends StatelessWidget {
+  const PhotoFrame({super.key, required this.child, this.title, this.team});
+
+  final Widget child;
+  final String? title;
+  final String? team;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = this.title, team = this.team;
+    return Container(
+      width: 360,
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      decoration: BoxDecoration(
+        color: kCream,
+        border: Border.all(color: kBerry, width: 5),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const GlyphIcon(Glyph.star, size: 22),
+              const SizedBox(width: 8),
+              Text(
+                'CHRISTMAS 2026',
+                style: TextStyle(
+                  color: kBerry,
+                  fontSize: 24,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 2.5,
+                ),
+              ),
+              const SizedBox(width: 8),
+              const GlyphIcon(Glyph.star, size: 22),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Container(
+            decoration: BoxDecoration(
+              border: Border.all(color: kGold, width: 3),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(7),
+              child: child,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const GlyphIcon(Glyph.bell, size: 26),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title == null || title.isEmpty
+                          ? 'Merry Christmas!'
+                          : title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: kPineDeep,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    if (team != null && team.isNotEmpty)
+                      Text(
+                        'Team $team',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: kInk, fontSize: 13),
+                      ),
+                  ],
+                ),
+              ),
+              const GlyphIcon(Glyph.candy, size: 26),
+            ],
+          ),
+        ],
       ),
     );
   }

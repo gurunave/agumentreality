@@ -14,6 +14,12 @@ class SettingsStore extends ChangeNotifier {
   /// Use the motion sensor to keep effects attached to the object.
   bool steady = true;
 
+  /// Christmas music in the background.
+  bool music = true;
+
+  /// Read each decoration's eco story aloud when it is recognised.
+  bool narration = true;
+
   Future<void> load() async {
     final dir = await getApplicationDocumentsDirectory();
     _file = File('${dir.path}/settings.json');
@@ -23,6 +29,8 @@ class SettingsStore extends ChangeNotifier {
             jsonDecode(await _file!.readAsString()) as Map<String, dynamic>;
         arEffects = (json['arEffects'] ?? true) as bool;
         steady = (json['steady'] ?? true) as bool;
+        music = (json['music'] ?? true) as bool;
+        narration = (json['narration'] ?? true) as bool;
       } catch (e) {
         debugPrint('Could not read settings: $e');
       }
@@ -30,12 +38,24 @@ class SettingsStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> update({bool? arEffects, bool? steady}) async {
+  Future<void> update({
+    bool? arEffects,
+    bool? steady,
+    bool? music,
+    bool? narration,
+  }) async {
     this.arEffects = arEffects ?? this.arEffects;
     this.steady = steady ?? this.steady;
+    this.music = music ?? this.music;
+    this.narration = narration ?? this.narration;
     notifyListeners();
     await _file?.writeAsString(
-      jsonEncode({'arEffects': this.arEffects, 'steady': this.steady}),
+      jsonEncode({
+        'arEffects': this.arEffects,
+        'steady': this.steady,
+        'music': this.music,
+        'narration': this.narration,
+      }),
     );
   }
 }

@@ -35,6 +35,8 @@ def place(total, *clips):
     for start, clip in clips:
         i = int(RATE * start)
         n = min(len(clip), len(out) - i)
+        if n <= 0:
+            continue
         out[i:i + n] += clip[:n]
     return out
 
@@ -61,3 +63,55 @@ if __name__ == "__main__":
          + 0.3 * np.sin(2 * np.pi * (200 + 600 * x) * x))
     save("drum", place(0.9, *[(s, np.sin(2 * np.pi * 110 * t(0.2) * (1 - t(0.2))) * np.exp(-18 * t(0.2)))
                               for s in (0, 0.2, 0.4, 0.5, 0.6)]))
+
+
+# ---------------------------------------------------------------- music
+# Two traditional carols (both long out of copyright), played on bells.
+
+NOTE = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+
+def pitch(name):
+    """'E5' or 'F#4' -> frequency."""
+    semis = NOTE[name[0]] + (1 if "#" in name else 0) + 12 * (int(name[-1]) - 4)
+    return 261.63 * 2 ** (semis / 12)
+
+
+JINGLE = ("E5 1 E5 1 E5 2 E5 1 E5 1 E5 2 E5 1 G5 1 C5 1.5 D5 .5 E5 4 "
+          "F5 1 F5 1 F5 1.5 F5 .5 F5 1 E5 1 E5 1 E5 .5 E5 .5 E5 1 D5 1 D5 1 E5 1 D5 2 G5 2 "
+          "E5 1 E5 1 E5 2 E5 1 E5 1 E5 2 E5 1 G5 1 C5 1.5 D5 .5 E5 4 "
+          "F5 1 F5 1 F5 1.5 F5 .5 F5 1 E5 1 E5 1 E5 .5 E5 .5 G5 1 G5 1 F5 1 D5 1 C5 4")
+JINGLE_BASS = "C3 E3 C3 E3 C3 E3 C3 C3 F3 F3 C3 C3 D3 D3 G3 G3 C3 E3 C3 E3 C3 E3 C3 C3 F3 F3 C3 C3 G3 G3 C3 C3"
+
+WISH = ("D5 1 G5 1 G5 .5 A5 .5 G5 .5 F#5 .5 E5 1 E5 1 E5 1 A5 1 A5 .5 B5 .5 A5 .5 G5 .5 F#5 1 D5 1 "
+        "D5 1 B5 1 B5 .5 C6 .5 B5 .5 A5 .5 G5 1 E5 1 D5 .5 D5 .5 E5 1 A5 1 F#5 1 G5 3")
+WISH_BASS = "G3 G3 C3 C3 A3 D3 D3 G3 G3 E3 C3 D3 D3 G3 G3 G3"
+
+
+def tune(score, bass, beat, bass_beats):
+    tokens = score.split()
+    clips, at = [], 0.0
+    for name, length in zip(tokens[::2], tokens[1::2]):
+        clips.append((at * beat, bell(pitch(name), 1.1) * 0.9))
+        at += float(length)
+    total = at * beat
+    for i, name in enumerate(bass.split()):
+        if i * bass_beats >= at:
+            break
+        x = t(bass_beats * beat)
+        note = np.sin(2 * np.pi * pitch(name) * x) * np.exp(-2.5 * x) * 0.9
+        clips.append((i * bass_beats * beat, note))
+    # Sleigh bells on every beat.
+    for i in range(int(at)):
+        clips.append((i * beat, jingle_hit() * 0.12))
+    return place(total + 0.6, *clips)
+
+
+def music():
+    a = tune(JINGLE, JINGLE_BASS, 0.3, 2)
+    b = tune(WISH, WISH_BASS, 0.42, 3)
+    save("music", np.concatenate([a, b, a]))
+
+
+if __name__ == "__main__":
+    music()

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -70,6 +71,11 @@ class _ScanScreenState extends State<ScanScreen> {
   double _gestureSize = 64;
   double _gestureRotation = 0;
   Offset _gestureGrip = Offset.zero;
+  bool _demo = false;
+  Timer? _demoTimer;
+  List<String> _demoIds = const [];
+  int _demoIndex = 0;
+  bool? _musicOn;
   int _reactTrigger = 0;
   int? _reactSticker;
   String? _speech;
@@ -90,6 +96,7 @@ class _ScanScreenState extends State<ScanScreen> {
   @override
   void dispose() {
     widget.services.settings.removeListener(_applySettings);
+    _demoTimer?.cancel();
     if (widget.tracker == null) _tracker.dispose();
     super.dispose();
   }
@@ -102,6 +109,121 @@ class _ScanScreenState extends State<ScanScreen> {
     } else {
       _tracker.stop();
     }
+    if (_musicOn != settings.music) {
+      _musicOn = settings.music;
+      Sfx.music(settings.music);
+    }
+  }
+
+  // ---- Demo mode: the whole show plays by itself, for an audience.
+
+  void _startDemo() {
+    final services = widget.services;
+    final items = services.decorations.items;
+    if (items.isEmpty) return;
+    if (!services.settings.arEffects) services.settings.update(arEffects: true);
+    // With a decoration in view the show stays on it; otherwise it tours
+    // every decoration in the list.
+    _demoIds = _shownId != null ? [_shownId!] : [for (final d in items) d.id];
+    _demoIndex = 0;
+    setState(() {
+      _demo = true;
+      _decorating = false;
+    });
+    _demoShow();
+  }
+
+  void _stopDemo() {
+    _demoTimer?.cancel();
+    Sfx.stop();
+    _smoother.reset();
+    setState(() {
+      _demo = false;
+      _stickers.clear();
+      _selected = null;
+      _reactSticker = null;
+      _shownId = null;
+      _storyPlaying = false;
+    });
+  }
+
+  void _demoAfter(double seconds, VoidCallback next) {
+    _demoTimer?.cancel();
+    _demoTimer = Timer(Duration(milliseconds: (seconds * 1000).round()), () {
+      if (mounted && _demo) next();
+    });
+  }
+
+  /// Act 1: labels, snow and the eco bubble appear and the story is read.
+  void _demoShow() {
+    final d = widget.services.decorations.byId(
+      _demoIds[_demoIndex % _demoIds.length],
+    );
+    if (d == null) return _stopDemo();
+    _tracker.reset();
+    setState(() {
+      _stickers.clear();
+      _selected = null;
+      _reactSticker = null;
+      _shownId = d.id;
+      _score = 1;
+      _storyPlaying = false;
+    });
+    Sfx.play('sparkle');
+    final words = narrationFor(d);
+    Sfx.speak(words);
+    // Roughly the time it takes to read the story aloud.
+    _demoAfter((4 + words.length / 14).clamp(7, 22).toDouble(), _demoStory);
+  }
+
+  /// Act 2: the raw materials turn into the decoration.
+  void _demoStory() {
+    Sfx.play('whoosh');
+    setState(() {
+      _storyTrigger++;
+      _storyPlaying = true;
+    });
+    _demoAfter(kStorySeconds + 1.5, () => _demoOrnament(0));
+  }
+
+  /// Act 3: ornaments drop in one by one, then one of them speaks.
+  void _demoOrnament(int n) {
+    const spots = [
+      Offset(0.2, 0.3),
+      Offset(0.82, 0.36),
+      Offset(0.17, 0.62),
+      Offset(0.84, 0.66),
+    ];
+    const cast = ['santa', 'reindeer', 'snowman', 'gifts', 'penguin', 'angel'];
+    final size = MediaQuery.sizeOf(context);
+    if (n < spots.length) {
+      final model = cast[(n + _demoIndex) % cast.length];
+      Sfx.play('pop');
+      setState(() {
+        _stickers.add(
+          Sticker(
+            model: model,
+            position: Offset(
+              spots[n].dx * size.width,
+              spots[n].dy * size.height,
+            ),
+            size: 92,
+          ),
+        );
+      });
+      return _demoAfter(0.8, () => _demoOrnament(n + 1));
+    }
+    final reaction = reactionFor(_stickers.first.model, null);
+    Sfx.react(reaction);
+    setState(() {
+      _reactSticker = 0;
+      _speech = reaction.line;
+      _reactTrigger++;
+    });
+    _demoAfter(6, () {
+      _demoIndex++;
+      _demoShow();
+    });
   }
 
   void _onEmbedding(Float32List embedding) {
@@ -109,7 +231,15 @@ class _ScanScreenState extends State<ScanScreen> {
     final shown = _smoother.add(
       candidate != null && candidate.accepted ? candidate.id : null,
     );
-    if (!mounted) return;
+    if (!mounted || _demo) return;
+    if (shown != null && shown != _shownId) {
+      // A decoration was just recognised: chime and tell its story.
+      Sfx.play('sparkle');
+      final d = widget.services.decorations.byId(shown);
+      if (d != null && widget.services.settings.narration) {
+        Sfx.speak(narrationFor(d));
+      }
+    }
     if (shown != _shownId || (candidate != null && candidate.id == shown)) {
       // Effects are laid out for the framing at the moment of recognition,
       // so that is where motion tracking starts from. Ornaments already
@@ -128,6 +258,8 @@ class _ScanScreenState extends State<ScanScreen> {
   }
 
   Future<void> _open(Widget screen) async {
+    if (_demo) _stopDemo();
+    Sfx.stop();
     setState(() {
       _cameraOn = false;
       _shownId = null;
@@ -266,7 +398,18 @@ class _ScanScreenState extends State<ScanScreen> {
       final data = await image.toByteData(format: ui.ImageByteFormat.png);
       image.dispose();
       if (data == null || !mounted) return;
-      await _open(PhotoScreen(png: data.buffer.asUint8List()));
+      final services = widget.services;
+      final inPhoto = _shownId == null
+          ? null
+          : services.decorations.byId(_shownId!);
+      final items = services.decorations.items;
+      await _open(
+        PhotoScreen(
+          png: data.buffer.asUint8List(),
+          title: inPhoto?.name,
+          team: inPhoto?.team ?? (items.isEmpty ? null : items.first.team),
+        ),
+      );
     } catch (e) {
       messenger.showSnackBar(
         SnackBar(content: Text("The photo couldn't be saved. $e")),
@@ -293,6 +436,13 @@ class _ScanScreenState extends State<ScanScreen> {
             settings.update(steady: !settings.steady);
           case 'recentre':
             _tracker.reset();
+          case 'music':
+            settings.update(music: !settings.music);
+          case 'narration':
+            settings.update(narration: !settings.narration);
+            if (settings.narration == false) Sfx.stop();
+          case 'demo':
+            _demo ? _stopDemo() : _startDemo();
           case 'clear':
             setState(() {
               _stickers.clear();
@@ -315,6 +465,20 @@ class _ScanScreenState extends State<ScanScreen> {
         const PopupMenuItem(
           value: 'recentre',
           child: Text('Re-centre effects'),
+        ),
+        CheckedPopupMenuItem(
+          value: 'music',
+          checked: settings.music,
+          child: const Text('Christmas music'),
+        ),
+        CheckedPopupMenuItem(
+          value: 'narration',
+          checked: settings.narration,
+          child: const Text('Read the eco story aloud'),
+        ),
+        PopupMenuItem(
+          value: 'demo',
+          child: Text(_demo ? 'Stop the demo show' : 'Play the demo show'),
         ),
         if (_stickers.isNotEmpty)
           const PopupMenuItem(value: 'clear', child: Text('Remove ornaments')),
@@ -440,7 +604,13 @@ class _ScanScreenState extends State<ScanScreen> {
                               ],
                             ),
                             const Spacer(),
-                            if (_decorating)
+                            if (_demo)
+                              FilledButton.tonalIcon(
+                                onPressed: _stopDemo,
+                                icon: const Icon(Icons.stop),
+                                label: const Text('Stop the demo show'),
+                              )
+                            else if (_decorating)
                               _DecoratePanel(
                                 selected: _ornament,
                                 onSelect: (g) => setState(() => _ornament = g),
@@ -491,6 +661,14 @@ class _ScanScreenState extends State<ScanScreen> {
                                             ),
                                             label: const Text(
                                               'Decorate the view',
+                                            ),
+                                          ),
+                                          const SizedBox(height: 8),
+                                          FilledButton.icon(
+                                            onPressed: _startDemo,
+                                            icon: const Icon(Icons.play_arrow),
+                                            label: const Text(
+                                              'Play the demo show',
                                             ),
                                           ),
                                           const SizedBox(height: 8),
