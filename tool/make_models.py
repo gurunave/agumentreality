@@ -25,7 +25,7 @@ def rgb(hex_color):
 class Mesh:
     """Triangles with one colour."""
 
-    def __init__(self, color, metallic=0.0, roughness=0.7, emissive=0.0, alpha=1.0):
+    def __init__(self, color, metallic=0.0, roughness=0.7, emissive=0.0, alpha=1.0, tex=None):
         self.v = []
         self.f = []
         self.color = rgb(color)
@@ -33,6 +33,7 @@ class Mesh:
         self.roughness = roughness
         self.emissive = emissive
         self.alpha = alpha
+        self.tex = tex  # a name in TEXTURES, or None to choose by material
 
     def add(self, verts, faces):
         base = len(self.v)
@@ -41,23 +42,125 @@ class Mesh:
         return self
 
     def arrays(self, smooth):
+        """Positions, normals, triangle indices and texture coordinates.
+
+        Every triangle gets its own three vertices so that the texture can be
+        laid on it from the side it mostly faces (front, side or top), which
+        needs no hand-made unwrapping.
+        """
         v = np.array(self.v, dtype=np.float32)
         f = np.array(self.f, dtype=np.uint32)
-        # Drop zero-area triangles (cone tips and the like).
-        area = np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1)
-        f = f[area > 1e-10]
+        fn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+        area = np.linalg.norm(fn, axis=1)
+        keep = area > 1e-10  # drop zero-area triangles (cone tips and the like)
+        f, fn = f[keep], fn[keep] / area[keep][:, None]
         if smooth:
             n = np.zeros_like(v)
-            fn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
             for i in range(3):
                 np.add.at(n, f[:, i], fn)
             n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
-            return v, n.astype(np.float32), f
+            flat_n = n[f].reshape(-1, 3)
+        else:
+            flat_n = np.repeat(fn, 3, axis=0)
         flat_v = v[f].reshape(-1, 3)
-        fn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
-        fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-9)
-        flat_n = np.repeat(fn, 3, axis=0).astype(np.float32)
-        return flat_v, flat_n, np.arange(len(flat_v), dtype=np.uint32).reshape(-1, 3)
+        axis = np.repeat(np.argmax(np.abs(fn), axis=1), 3)
+        uv = np.where(
+            (axis == 0)[:, None], flat_v[:, [2, 1]],
+            np.where((axis == 1)[:, None], flat_v[:, [0, 2]], flat_v[:, [0, 1]]))
+        uv = uv * np.array([1.0, -1.0])
+        return (flat_v.astype(np.float32), flat_n.astype(np.float32),
+                np.arange(len(flat_v), dtype=np.uint32).reshape(-1, 3), uv.astype(np.float32))
+
+
+# ---------------------------------------------------------------- textures
+# Small repeating pictures, mostly shades of white, that are multiplied with
+# a part's colour. One picture therefore works for parts of any colour.
+
+TEX_SIZE = 128
+
+
+def _grid():
+    c = (np.arange(TEX_SIZE) + 0.5) / TEX_SIZE
+    return np.meshgrid(c, c)
+
+
+def _noise(seed, freqs, stretch=(1, 1)):
+    """Smooth noise that repeats seamlessly, in the range 0..1."""
+    rng = np.random.default_rng(seed)
+    u, v = _grid()
+    out = np.zeros_like(u)
+    for fq in freqs:
+        for _ in range(4):
+            fx = int(rng.integers(-fq, fq + 1)) * stretch[0]
+            fy = int(rng.integers(-fq, fq + 1)) * stretch[1]
+            if fx == 0 and fy == 0:
+                fx = fq
+            out += np.cos(2 * np.pi * (fx * u + fy * v) + rng.uniform(0, 6.28)) / fq ** 0.5
+    out -= out.min()
+    return out / out.max()
+
+
+def _speckle(seed, share):
+    return np.random.default_rng(seed).random((TEX_SIZE, TEX_SIZE)) < share
+
+
+def _make_textures():
+    u, v = _grid()
+    t = {}
+    t["grain"] = 0.9 + 0.1 * _noise(1, [6, 14])
+    glitter = 0.8 + 0.08 * _noise(2, [10])
+    glitter[_speckle(3, 0.07)] = 1.0
+    glitter[_speckle(4, 0.05)] = 0.66
+    t["glitter"] = glitter
+    t["fluff"] = 0.84 + 0.16 * _noise(5, [5, 11]) ** 0.8
+    stitch = np.abs(((u * 8) % 1.0) - 0.5) * 2
+    rows = (v * 8 + 0.5 * stitch) % 1.0
+    t["knit"] = 0.72 + 0.2 * np.sin(np.pi * rows) ** 0.6 + 0.08 * (1 - stitch) ** 2
+    t["pine"] = 0.62 + 0.38 * (0.6 * _noise(6, [3, 6], stretch=(6, 1)) + 0.4 * _noise(7, [4], stretch=(1, 7)))
+    t["wood"] = 0.78 + 0.22 * (0.5 + 0.5 * np.sin(2 * np.pi * (u * 5 + 1.2 * _noise(8, [2], stretch=(1, 1)))))
+    t["stripes"] = np.where(((u + v) * 4) % 1.0 < 0.5, 1.0, 0.7)
+    du, dv = ((u * 4) % 1.0) - 0.5, ((v * 4) % 1.0) - 0.5
+    t["dots"] = np.where(du * du + dv * dv < 0.07, 1.0, 0.74)
+    dough = 0.9 + 0.1 * _noise(9, [8])
+    dough[_speckle(10, 0.03)] = 0.68
+    t["dough"] = dough
+    t["cardboard"] = 0.86 + 0.08 * np.sin(2 * np.pi * v * 16) + 0.06 * _noise(11, [9])
+    t["paper"] = 0.95 + 0.05 * _noise(12, [12])
+    snow = 0.9 + 0.08 * _noise(13, [7])
+    snow[_speckle(14, 0.04)] = 1.0
+    t["snow"] = snow
+    t["brushed"] = 0.82 + 0.18 * _noise(15, [3], stretch=(1, 12))
+    t["strands"] = 0.72 + 0.28 * np.abs(np.sin(np.pi * ((u - v) * 10 + 2 * _noise(16, [2]))))
+    t["crumple"] = 0.7 + 0.3 * np.abs(_noise(17, [3, 5]) * 2 - 1)
+    return {k: np.clip(val, 0, 1) for k, val in t.items()}
+
+
+TEXTURES = _make_textures()
+# How many times each picture repeats across one unit of model size.
+TEX_REPEAT = {"knit": 3.0, "stripes": 2.0, "dots": 2.5, "wood": 1.5, "pine": 2.5, "cardboard": 1.5,
+              "strands": 2.0, "crumple": 1.5, "brushed": 2.0}
+
+
+def texture_for(mesh):
+    """The texture a part gets when it does not name one."""
+    if mesh.tex is not None:
+        return mesh.tex or None
+    if mesh.alpha < 1.0 or mesh.emissive >= 0.5:
+        return None
+    r, g, b = mesh.color
+    if mesh.metallic >= 0.85:
+        return "brushed"
+    if mesh.metallic >= 0.3:
+        return "glitter"
+    if min(r, g, b) > 0.85:
+        return "snow" if mesh.roughness < 1.0 else "fluff"
+    if g > r * 1.25 and g > b and mesh.roughness >= 0.6:
+        return "pine"
+    if r > g > b and g > 0.45 * r and g < 0.75 and r - b > 0.25 and r < 0.9:
+        return "wood"
+    if mesh.roughness >= 0.8:
+        return "knit"
+    return "grain"
 
 
 def lathe(mesh, profile, segments=20, cap_bottom=True, cap_top=True):
@@ -230,8 +333,8 @@ def m_bauble():
 
 
 def m_gift():
-    body = box(Mesh("#1E7A46"), (-0.4, 0, -0.4), (0.4, 0.62, 0.4))
-    lid = box(Mesh("#27965A"), (-0.44, 0.62, -0.44), (0.44, 0.76, 0.44))
+    body = box(Mesh("#1E7A46", tex="dots"), (-0.4, 0, -0.4), (0.4, 0.62, 0.4))
+    lid = box(Mesh("#27965A", tex="stripes"), (-0.44, 0.62, -0.44), (0.44, 0.76, 0.44))
     ribbon = Mesh("#E9B92F", metallic=0.4, roughness=0.4)
     box(ribbon, (-0.07, -0.002, -0.445), (0.07, 0.765, 0.445))
     box(ribbon, (-0.445, -0.002, -0.07), (0.445, 0.765, 0.07))
@@ -331,7 +434,7 @@ def m_santa():
 
 
 def m_reindeer():
-    brown = Mesh("#9A6234", roughness=0.8)
+    brown = Mesh("#9A6234", roughness=0.8, tex="fluff")
     ellipsoid(brown, (0, 0.45, -0.05), (0.15, 0.15, 0.27))
     for x in (-0.09, 0.09):
         for z in (-0.24, 0.12):
@@ -421,7 +524,7 @@ def m_lantern():
 
 
 def m_gingerbread():
-    dough = Mesh("#B87333", roughness=0.9)
+    dough = Mesh("#B87333", roughness=0.9, tex="dough")
     d = 0.09
     prism(dough, disc_points(0, 0.8, 0.17), d)
     prism(dough, [(-0.16, 0.25), (0.16, 0.25), (0.17, 0.66), (-0.17, 0.66)], d)
@@ -539,7 +642,7 @@ def m_gifts():
     for lo, hi, c, rc in specs:
         if lo[1] > 0:
             lo, hi = (lo[0] + 0.02, 0.4, lo[2] + 0.02), (hi[0] - 0.14, hi[1], hi[2] - 0.1)
-        body = box(Mesh(c), lo, hi)
+        body = box(Mesh(c, tex="stripes" if lo[1] > 0 else ("dots" if c == RED else "stripes")), lo, hi)
         mx, mz = (lo[0] + hi[0]) / 2, (lo[2] + hi[2]) / 2
         e = 0.004
         ribbon = Mesh(rc, metallic=0.3, roughness=0.4)
@@ -570,7 +673,7 @@ def m_angel():
 
 
 def m_sleigh():
-    red = Mesh(RED, roughness=0.5)
+    red = Mesh(RED, roughness=0.5, tex="wood")
     box(red, (-0.22, 0.16, -0.38), (0.22, 0.22, 0.36))
     box(red, (-0.22, 0.22, -0.38), (-0.19, 0.42, 0.3))
     box(red, (0.19, 0.22, -0.38), (0.22, 0.42, 0.3))
@@ -582,8 +685,8 @@ def m_sleigh():
         torus(gold, (x, 0.12, 0.36), 0.1, 0.02, axis="x", segments=10, sides=6, arc=math.pi)
         for z in (-0.25, 0.15):
             tube(gold, (x, 0.02, z), (x, 0.16, z), 0.015, 6)
-    seat = box(Mesh("#27965A"), (-0.19, 0.22, -0.34), (0.19, 0.32, -0.1))
-    sack = Mesh("#8A5A2B", roughness=0.9)
+    seat = box(Mesh("#27965A", tex="knit"), (-0.19, 0.22, -0.34), (0.19, 0.32, -0.1))
+    sack = Mesh("#8A5A2B", roughness=0.9, tex="knit")
     ellipsoid(sack, (0, 0.4, 0.1), (0.16, 0.2, 0.16))
     gift = box(Mesh("#2D6FA8"), (-0.08, 0.52, 0.02), (0.06, 0.66, 0.16))
     return [(red, False), (gold, True), (seat, False), (sack, True), (gift, False)]
@@ -622,7 +725,7 @@ def m_cap():
 
 
 def m_tube():
-    m = Mesh("#B98B5A", roughness=1.0)
+    m = Mesh("#B98B5A", roughness=1.0, tex="cardboard")
     lathe(m, [(0.24, 0.0), (0.24, 1.0)], 14, cap_bottom=False, cap_top=False)
     lathe(m, [(0.2, 1.0), (0.2, 0.0)], 14, cap_bottom=False, cap_top=False)
     lathe(m, [(0.2, 1.0), (0.24, 1.0)], 14, cap_bottom=False, cap_top=False)
@@ -665,7 +768,7 @@ def m_straw():
 
 
 def m_yarn():
-    ball = sphere(Mesh("#B4456B", roughness=1.0), (0, 0.4, 0), 0.4, 16, 10)
+    ball = sphere(Mesh("#B4456B", roughness=1.0, tex="strands"), (0, 0.4, 0), 0.4, 16, 10)
     strands = Mesh("#D3688C", roughness=1.0)
     torus(strands, (0, 0.4, 0), 0.4, 0.025, axis="y", segments=20, sides=5)
     torus(strands, (0, 0.4, 0), 0.4, 0.025, axis="z", segments=20, sides=5)
@@ -674,7 +777,7 @@ def m_yarn():
 
 
 def m_carton():
-    m = Mesh("#B9AD9A", roughness=1.0)
+    m = Mesh("#B9AD9A", roughness=1.0, tex="paper")
     box(m, (-0.5, 0.0, -0.34), (0.5, 0.08, 0.34))
     for ix in range(3):
         for iz in range(2):
@@ -704,14 +807,14 @@ def m_bottle():
 
 
 def m_cup():
-    body = lathe(Mesh("#F6F4EE"), [(0.26, 0), (0.38, 0.9)], 20)
+    body = lathe(Mesh("#F6F4EE", tex="paper"), [(0.26, 0), (0.38, 0.9)], 20)
     sleeve = lathe(Mesh("#C98B5A"), [(0.305, 0.3), (0.345, 0.6)], 20, cap_bottom=False, cap_top=False)
     rim = lathe(Mesh("#D9D4CA"), [(0.4, 0.9), (0.42, 0.95), (0.4, 1.0)], 20)
     return [(body, True), (sleeve, True), (rim, True)]
 
 
 def m_paper():
-    sheets = Mesh("#F3EFE4")
+    sheets = Mesh("#F3EFE4", tex="paper")
     ink = Mesh("#4A4A4A")
     for i in range(5):
         y = i * 0.06
@@ -724,9 +827,9 @@ def m_paper():
 
 
 def m_box():
-    body = box(Mesh("#C49A6C"), (-0.45, 0, -0.35), (0.45, 0.6, 0.35))
+    body = box(Mesh("#C49A6C", tex="cardboard"), (-0.45, 0, -0.35), (0.45, 0.6, 0.35))
     tape = box(Mesh("#E8D8B8"), (-0.06, -0.002, -0.355), (0.06, 0.604, 0.355))
-    flap = Mesh("#A97F52")
+    flap = Mesh("#A97F52", tex="cardboard")
     flap.add([(-0.45, 0.6, -0.35), (0.45, 0.6, -0.35), (0.45, 0.78, -0.6), (-0.45, 0.78, -0.6)],
              [(0, 1, 2), (0, 2, 3), (0, 2, 1), (0, 3, 2)])
     return [(body, False), (tape, False), (flap, False)]
@@ -748,7 +851,7 @@ def m_cloth():
 
 
 def m_scrap():
-    ball = sphere(Mesh("#3E8E5A", roughness=0.6), (0, 0.4, 0), 0.4, 10, 6)
+    ball = sphere(Mesh("#3E8E5A", roughness=0.6, tex="crumple"), (0, 0.4, 0), 0.4, 10, 6)
     return [(ball, False)]
 
 
@@ -796,10 +899,27 @@ class Glb:
         self.j["accessors"].append(acc)
         return len(self.j["accessors"]) - 1
 
+    def texture(self, name):
+        """Index of a texture in this file, embedding its PNG on first use."""
+        cache = self.__dict__.setdefault("_textures", {})
+        if name not in cache:
+            import io
+            from PIL import Image
+            grey = (TEXTURES[name] * 255).astype(np.uint8)
+            data = io.BytesIO()
+            Image.fromarray(np.stack([grey] * 3, axis=2), "RGB").save(data, "PNG", optimize=True)
+            view = self._view(data.getvalue())
+            self.j.setdefault("samplers", [{"magFilter": 9729, "minFilter": 9987,
+                                            "wrapS": 10497, "wrapT": 10497}])
+            self.j.setdefault("images", []).append({"bufferView": view, "mimeType": "image/png"})
+            self.j.setdefault("textures", []).append({"sampler": 0, "source": len(self.j["images"]) - 1})
+            cache[name] = len(self.j["textures"]) - 1
+        return cache[name]
+
     def mesh(self, parts):
         primitives = []
         for mesh, smooth in parts:
-            v, n, f = mesh.arrays(smooth)
+            v, n, f, uv = mesh.arrays(smooth)
             material = {
                 "pbrMetallicRoughness": {
                     "baseColorFactor": mesh.color + [mesh.alpha],
@@ -808,16 +928,21 @@ class Glb:
                 },
                 "doubleSided": True,
             }
+            attributes = {
+                "POSITION": self.accessor(v, "VEC3", 34962, minmax=True),
+                "NORMAL": self.accessor(n, "VEC3", 34962),
+            }
+            tex = texture_for(mesh)
+            if tex:
+                material["pbrMetallicRoughness"]["baseColorTexture"] = {"index": self.texture(tex)}
+                attributes["TEXCOORD_0"] = self.accessor(uv * TEX_REPEAT.get(tex, 3.0), "VEC2", 34962)
             if mesh.alpha < 1.0:
                 material["alphaMode"] = "BLEND"
             if mesh.emissive:
                 material["emissiveFactor"] = [c * mesh.emissive for c in mesh.color]
             self.j["materials"].append(material)
             primitives.append({
-                "attributes": {
-                    "POSITION": self.accessor(v, "VEC3", 34962, minmax=True),
-                    "NORMAL": self.accessor(n, "VEC3", 34962),
-                },
+                "attributes": attributes,
                 "indices": self.accessor(f.reshape(-1), "SCALAR", 34963),
                 "material": len(self.j["materials"]) - 1,
             })
@@ -1014,10 +1139,11 @@ def thumbnail(name, parts, size=160, ss=3):
     rx = np.array([[1, 0, 0], [0, math.cos(pitch), -math.sin(pitch)], [0, math.sin(pitch), math.cos(pitch)]])
     rot = rx @ ry
     tris = []
-    for mesh, _ in parts:
-        v = np.array(mesh.v) @ rot.T
-        f = np.array(mesh.f)
-        tris.append((v[f], np.array(mesh.color), mesh.emissive, mesh.alpha))
+    for mesh, smooth in parts:
+        v, _, f, uv = mesh.arrays(smooth)
+        tex = texture_for(mesh)
+        tris.append((v.reshape(-1, 3, 3) @ rot.T, np.array(mesh.color), mesh.emissive, mesh.alpha,
+                     uv.reshape(-1, 3, 2) * TEX_REPEAT.get(tex, 3.0), TEXTURES.get(tex)))
     allv = np.concatenate([t[0].reshape(-1, 3) for t in tris])
     lo, hi = allv.min(axis=0), allv.max(axis=0)
     scale = n * 0.88 / max(hi[0] - lo[0], hi[1] - lo[1])
@@ -1026,8 +1152,8 @@ def thumbnail(name, parts, size=160, ss=3):
     depth = np.full((n, n), -1e9)
     light = np.array([0.35, 0.6, 0.72])
     light /= np.linalg.norm(light)
-    for tv, color, emissive, alpha in sorted(tris, key=lambda t: -t[3]):
-        for tri in tv:
+    for tv, color, emissive, alpha, tuv, tex in sorted(tris, key=lambda t: -t[3]):
+        for tri, uv3 in zip(tv, tuv):
             p = (tri - mid) * scale
             x, y, z = p[:, 0] + n / 2, n / 2 - p[:, 1], p[:, 2]
             nrm = np.cross(tri[1] - tri[0], tri[2] - tri[0])
@@ -1051,6 +1177,13 @@ def thumbnail(name, parts, size=160, ss=3):
             sub_d = depth[y0:y1 + 1, x0:x1 + 1]
             inside = (w0 >= 0) & (w1 >= 0) & (w2 >= 0) & (zz > sub_d)
             sub = img[y0:y1 + 1, x0:x1 + 1]
+            if tex is not None:
+                tu = w0 * uv3[0, 0] + w1 * uv3[1, 0] + w2 * uv3[2, 0]
+                tw = w0 * uv3[0, 1] + w1 * uv3[1, 1] + w2 * uv3[2, 1]
+                tone = tex[(np.floor(tw * TEX_SIZE).astype(int) % TEX_SIZE),
+                           (np.floor(tu * TEX_SIZE).astype(int) % TEX_SIZE)]
+                c = c[None, None, :] * tone[..., None]
+                c = c[inside]
             if alpha >= 1.0:
                 sub[inside, :3] = c
                 sub[inside, 3] = 1.0
