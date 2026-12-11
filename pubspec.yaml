@@ -70,6 +70,7 @@ flutter:
     - assets/decorations/photos/
     - assets/models3d/
     - assets/models3d/thumbs/
+    - assets/sounds/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

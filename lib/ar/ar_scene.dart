@@ -55,6 +55,9 @@ class ArScene extends StatefulWidget {
     this.decoration,
     this.stickers = const [],
     this.selectedSticker,
+    this.reactTrigger = 0,
+    this.reactSticker,
+    this.speech,
     this.storyTrigger = 0,
     this.onStoryDone,
   });
@@ -67,6 +70,12 @@ class ArScene extends StatefulWidget {
 
   /// Index of the ornament being adjusted, shown with a ring.
   final int? selectedSticker;
+
+  /// Increase [reactTrigger] to make ornament [reactSticker] jump and say
+  /// [speech].
+  final int reactTrigger;
+  final int? reactSticker;
+  final String? speech;
 
   /// Increase this to play the "how it was made" story.
   final int storyTrigger;
@@ -82,6 +91,7 @@ class _ArSceneState extends State<ArScene> with SingleTickerProviderStateMixin {
   double _appearedAt = 0;
   double? _storyAt;
   int _playedTrigger = 0;
+  double? _reactAt;
 
   @override
   void initState() {
@@ -103,6 +113,9 @@ class _ArSceneState extends State<ArScene> with SingleTickerProviderStateMixin {
     if (widget.decoration?.id != oldWidget.decoration?.id) {
       _appearedAt = _time.value;
       _storyAt = null;
+    }
+    if (widget.reactTrigger != oldWidget.reactTrigger) {
+      _reactAt = _time.value;
     }
     if (widget.storyTrigger != _playedTrigger && widget.decoration != null) {
       _playedTrigger = widget.storyTrigger;
@@ -161,6 +174,11 @@ class _ArSceneState extends State<ArScene> with SingleTickerProviderStateMixin {
                             decoration: decoration,
                             stickers: widget.stickers,
                             selectedSticker: widget.selectedSticker,
+                            reactSticker: widget.reactSticker,
+                            reactAge: _reactAt == null
+                                ? null
+                                : time - _reactAt!,
+                            speech: widget.speech,
                           ),
                         ),
                       ),
@@ -533,6 +551,9 @@ class _EffectsPainter extends CustomPainter {
     required this.decoration,
     required this.stickers,
     this.selectedSticker,
+    this.reactSticker,
+    this.reactAge,
+    this.speech,
   });
 
   final double time;
@@ -544,6 +565,9 @@ class _EffectsPainter extends CustomPainter {
   final Decor? decoration;
   final List<Sticker> stickers;
   final int? selectedSticker;
+  final int? reactSticker;
+  final double? reactAge;
+  final String? speech;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -608,6 +632,16 @@ class _EffectsPainter extends CustomPainter {
         case OrnamentMotion.swing:
           turn = 0.16 * math.sin(t * 2 * math.pi / 1.8);
       }
+      // A tapped ornament jumps and flips, then says its line.
+      final reactAge = i == reactSticker ? this.reactAge : null;
+      if (reactAge != null && reactAge < 0.9) {
+        final f = reactAge / 0.9;
+        lift += s.size * 0.6 * math.sin(math.pi * f);
+        squeezeX *= math.cos(2 * math.pi * f);
+      }
+      if (reactAge != null && reactAge < 4.5 && speech != null) {
+        _paintSpeech(canvas, s, speech!, reactAge, size);
+      }
       final image = OrnamentArt.image(s.model);
       canvas.save();
       canvas.translate(s.position.dx, s.position.dy - lift);
@@ -630,6 +664,45 @@ class _EffectsPainter extends CustomPainter {
       }
       canvas.restore();
     }
+  }
+
+  void _paintSpeech(
+    Canvas canvas,
+    Sticker s,
+    String text,
+    double age,
+    Size size,
+  ) {
+    final opacity =
+        (age / 0.2).clamp(0.0, 1.0) * ((4.5 - age) / 0.4).clamp(0.0, 1.0);
+    final painter = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          color: kInk.withValues(alpha: opacity),
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          height: 1.25,
+        ),
+      ),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: 210);
+    final w = painter.width + 24, h = painter.height + 16;
+    final tip = s.position - Offset(0, s.size * 0.75);
+    final rect = Rect.fromLTWH(tip.dx - w / 2, tip.dy - h - 10, w, h);
+    final bubble = Path()
+      ..addRRect(RRect.fromRectAndRadius(rect, const Radius.circular(14)))
+      ..moveTo(tip.dx - 8, rect.bottom - 1)
+      ..lineTo(tip.dx, tip.dy)
+      ..lineTo(tip.dx + 8, rect.bottom - 1)
+      ..close();
+    canvas.drawShadow(bubble, Colors.black, 4, false);
+    canvas.drawPath(
+      bubble,
+      Paint()..color = Colors.white.withValues(alpha: 0.96 * opacity),
+    );
+    painter.paint(canvas, rect.topLeft + const Offset(12, 8));
   }
 
   void _paintLeaders(Canvas canvas, Decor decoration, Size size, double age) {

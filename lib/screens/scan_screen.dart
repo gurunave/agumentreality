@@ -10,6 +10,7 @@ import '../app_services.dart';
 import '../ar/ar_scene.dart';
 import '../ar/glyphs.dart';
 import '../ar/models3d.dart';
+import '../ar/reactions.dart';
 import '../widgets/ornament_picker.dart';
 import '../ar/motion.dart';
 import '../models/decoration.dart';
@@ -69,6 +70,9 @@ class _ScanScreenState extends State<ScanScreen> {
   double _gestureSize = 64;
   double _gestureRotation = 0;
   Offset _gestureGrip = Offset.zero;
+  int _reactTrigger = 0;
+  int? _reactSticker;
+  String? _speech;
   late int _storyTrigger = widget.startStory ? 1 : 0;
   late bool _storyPlaying = widget.startStory;
 
@@ -146,11 +150,22 @@ class _ScanScreenState extends State<ScanScreen> {
     for (var i = _stickers.length - 1; i >= 0; i--) {
       final s = _stickers[i];
       if ((s.position - world).distance < s.size * 0.6) {
-        setState(() => _selected = i);
+        final reaction = reactionFor(
+          s.model,
+          _shownId == null ? null : widget.services.decorations.byId(_shownId!),
+        );
+        Sfx.react(reaction);
+        setState(() {
+          _selected = i;
+          _reactSticker = i;
+          _speech = reaction.line;
+          _reactTrigger++;
+        });
         return;
       }
     }
     final random = math.Random();
+    Sfx.play('pop');
     setState(() {
       _stickers.add(
         Sticker(
@@ -217,6 +232,7 @@ class _ScanScreenState extends State<ScanScreen> {
         _selectedSticker != null ? _selected! : _stickers.length - 1,
       );
       _selected = _stickers.isEmpty ? null : _stickers.length - 1;
+      _reactSticker = null;
     });
   }
 
@@ -362,6 +378,9 @@ class _ScanScreenState extends State<ScanScreen> {
                             decoration: ar ? shown : null,
                             stickers: _stickers,
                             selectedSticker: _decorating ? _selected : null,
+                            reactTrigger: _reactTrigger,
+                            reactSticker: _reactSticker,
+                            speech: _speech,
                             storyTrigger: _storyTrigger,
                             onStoryDone: () {
                               if (mounted) {
@@ -702,7 +721,7 @@ class _DecoratePanel extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           const Text(
-            'Tap to place. Drag to move, pinch to resize, twist to turn.',
+            'Tap to place, tap an ornament and it answers. Drag, pinch and twist to adjust.',
             style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
           ),
           const SizedBox(height: 8),

@@ -1,5 +1,6 @@
 package com.elmeasure.decor_lens
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -38,6 +39,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.sin
 
 class ArDecorViewFactory(
     private val messenger: BinaryMessenger,
@@ -75,6 +77,8 @@ class ArDecorView(
         var kind: String = "ornament"
         var height: Float = 0.2f
         var userScale: Float = 1f
+        var userYaw: Float = 0f
+        var reaction: ValueAnimator? = null
     }
 
     private val placed = mutableMapOf<Int, Placed>()
@@ -158,10 +162,16 @@ class ArDecorView(
                         val scale = number(call.argument<Any>("scale"), 1f).coerceIn(0.2f, 6f)
                         target.userScale = scale
                         target.group.scale = Scale(scale)
-                        target.group.rotation =
-                            Rotation(y = target.baseYaw + number(call.argument<Any>("yaw")))
+                        target.userYaw = number(call.argument<Any>("yaw"))
+                        target.reaction?.cancel()
+                        target.group.position = Position(0f, 0f, 0f)
+                        target.group.rotation = Rotation(y = target.baseYaw + target.userYaw)
                     }
                     result.success(target != null)
+                }
+                "react" -> {
+                    placed[call.argument<Int>("id")]?.let { react(it) }
+                    result.success(null)
                 }
                 "addItems" -> {
                     val target = placed[call.argument<Int>("id")]
@@ -269,6 +279,28 @@ class ArDecorView(
         anchorNode.addChildNode(group)
         sceneView.addChildNode(anchorNode)
         return Placed(anchorNode, group, yaw)
+    }
+
+    /** A happy jump with a full turn, for when something is tapped. */
+    private fun react(target: Placed) {
+        target.reaction?.cancel()
+        val jump = target.height * target.userScale * 0.45f
+        val animator = ValueAnimator.ofFloat(0f, 1f)
+        animator.duration = 900
+        animator.addUpdateListener { animation ->
+            if (disposed) return@addUpdateListener
+            val f = animation.animatedValue as Float
+            try {
+                target.group.position = Position(0f, jump * sin(Math.PI * f).toFloat(), 0f)
+                target.group.rotation =
+                    Rotation(y = target.baseYaw + target.userYaw + 360f * f)
+            } catch (e: Exception) {
+                Log.w(tag, "reaction failed", e)
+                animation.cancel()
+            }
+        }
+        target.reaction = animator
+        animator.start()
     }
 
     /** View-projection matrix of the AR camera for the current frame. */

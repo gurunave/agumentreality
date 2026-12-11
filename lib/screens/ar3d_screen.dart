@@ -13,6 +13,7 @@ import '../ar/ar_scene.dart';
 import '../ar/boards.dart';
 import '../ar/glyphs.dart';
 import '../ar/models3d.dart';
+import '../ar/reactions.dart';
 import '../widgets/ornament_picker.dart';
 import '../models/decoration.dart';
 import '../theme.dart';
@@ -73,6 +74,30 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
   double _gestureScale = 1;
   double _gestureYaw = 0;
   DateTime _lastMove = DateTime(0);
+
+  /// Which model each placed ornament is, and what one last said.
+  final Map<int, String> _ornamentModels = {};
+  String? _speech;
+  Timer? _speechTimer;
+
+  /// A tapped ornament jumps, makes a sound and says something.
+  void _react(int id) {
+    final decoration = _decoration;
+    final Reaction reaction;
+    if (id == _sceneId && decoration != null) {
+      final fact = ecoFact(decoration, math.Random());
+      reaction = Reaction('sparkle', fact ?? decoration.name);
+    } else {
+      reaction = reactionFor(_ornamentModels[id] ?? 'star', decoration);
+    }
+    _view?.invokeMethod('react', {'id': id});
+    Sfx.react(reaction);
+    _speechTimer?.cancel();
+    setState(() => _speech = reaction.line);
+    _speechTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted) setState(() => _speech = null);
+    });
+  }
 
   Decor? get _decoration => widget.decorationId == null
       ? null
@@ -152,7 +177,9 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
         setState(() => _error = '${call.arguments}');
       case 'onSelected':
         HapticFeedback.selectionClick();
-        setState(() => _selectedId = (call.arguments as Map)['id'] as int);
+        final id = (call.arguments as Map)['id'] as int;
+        setState(() => _selectedId = id);
+        _react(id);
       case 'onPlaced':
         final args = (call.arguments as Map).cast<String, dynamic>();
         if (args['ok'] != true) {
@@ -163,12 +190,14 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
           return;
         }
         HapticFeedback.mediumImpact();
+        Sfx.play(args['kind'] == 'scene' ? 'sparkle' : 'pop');
         setState(() {
           _error = null;
           if (args['kind'] == 'scene') {
             _sceneId = args['id'] as int;
           } else {
             _ornamentIds.add(args['id'] as int);
+            _ornamentModels[args['id'] as int] = _ornament.id;
           }
           _selectedId = args['id'] as int;
         });
@@ -443,6 +472,7 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
   String get _hint {
     final decoration = _decoration;
     if (_error != null) return _error!;
+    if (_speech != null) return '“${_speech!}”';
     if (decoration != null && _sceneId == null) {
       return _planeFound
           ? 'Tap the floor or table right at the foot of ${decoration.name}'
@@ -453,7 +483,7 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
       return _ornamentIds.isEmpty
           ? 'Tap a surface to put the ornament there'
           : 'Tap to add more. Drag to move, pinch to resize, twist to turn. '
-                'Tap an ornament to pick it.';
+                'Tap an ornament and it answers.';
     }
     return 'Walk around it. Drag to move it, pinch to resize, twist to turn.';
   }
