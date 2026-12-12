@@ -95,6 +95,7 @@ class _EditScreenState extends State<EditScreen> {
               ),
         ],
         photos: widget.existing?.photos ?? const [],
+        making: widget.existing?.making ?? const [],
         impactValue: num.tryParse(_impactValue.text.trim()),
         impactLabel: _impactLabel.text.trim(),
       ),

@@ -2,10 +2,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_services.dart';
 import '../config.dart';
+import '../models/decoration.dart';
+import '../services/making_photos.dart';
 import '../theme.dart';
 import '../widgets/materials_view.dart';
 import 'ar3d_screen.dart';
 import 'edit_screen.dart';
+import 'making_screen.dart';
 import 'pin_screen.dart';
 import 'teach_screen.dart';
 
@@ -146,6 +149,8 @@ class DetailScreen extends StatelessWidget {
                   ),
               ],
               const SizedBox(height: 26),
+              _MakingCard(services: services, decoration: d),
+              const SizedBox(height: 16),
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
@@ -227,6 +232,79 @@ class DetailScreen extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Photos from when the decoration was being made, with add and remove.
+class _MakingCard extends StatelessWidget {
+  const _MakingCard({required this.services, required this.decoration});
+
+  final AppServices services;
+  final Decor decoration;
+
+  Future<void> _add(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final name = await MakingPhotos.pickAndImport();
+      if (name == null) return;
+      final current = services.decorations.byId(decoration.id) ?? decoration;
+      await services.decorations.save(
+        current.withMaking([...current.making, name]),
+      );
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(content: Text("That picture couldn't be added. $e")),
+      );
+    }
+  }
+
+  Future<void> _remove(String name) async {
+    final current = services.decorations.byId(decoration.id) ?? decoration;
+    await services.decorations.save(
+      current.withMaking([
+        for (final p in current.making)
+          if (p != name) p,
+      ]),
+    );
+    await MakingPhotos.delete(name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: kInk.withValues(alpha: 0.12)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Making-of photos',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            decoration.making.isEmpty
+                ? 'Add pictures of the team building it. They show on the '
+                      'camera screen and in 3D AR.'
+                : 'Tap a photo to see it large.',
+          ),
+          if (decoration.making.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            MakingStrip(decoration: decoration, height: 84, onRemove: _remove),
+          ],
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () => _add(context),
+            icon: const Icon(Icons.add_photo_alternate_outlined),
+            label: const Text('Add a photo'),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -23,6 +23,7 @@ import '../widgets/reticle.dart';
 import 'ar3d_screen.dart';
 import 'decorations_screen.dart';
 import 'detail_screen.dart';
+import 'making_screen.dart';
 import 'photo_screen.dart';
 
 /// Home screen: live camera with AR effects over the recognised decoration.
@@ -699,6 +700,12 @@ class _ScanScreenState extends State<ScanScreen> {
                                             decorationId: shown.id,
                                           ),
                                         ),
+                                        onPhotos: (index) => _open(
+                                          MakingScreen(
+                                            decoration: shown,
+                                            start: index,
+                                          ),
+                                        ),
                                         onTap: () => _open(
                                           DetailScreen(
                                             services: services,
@@ -743,6 +750,7 @@ class _ArCard extends StatelessWidget {
     required this.onStory,
     required this.onDecorate,
     required this.on3d,
+    required this.onPhotos,
     required this.onTap,
   });
 
@@ -752,6 +760,7 @@ class _ArCard extends StatelessWidget {
   final VoidCallback onStory;
   final VoidCallback onDecorate;
   final VoidCallback on3d;
+  final void Function(int index) onPhotos;
   final VoidCallback onTap;
 
   @override
@@ -826,6 +835,10 @@ class _ArCard extends StatelessWidget {
                   ),
                 ],
               ),
+              if (decoration.making.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                MakingStrip(decoration: decoration, onOpen: onPhotos),
+              ],
               const SizedBox(height: 10),
               Row(
                 children: [

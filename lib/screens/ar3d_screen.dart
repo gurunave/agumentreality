@@ -16,6 +16,7 @@ import '../ar/models3d.dart';
 import '../ar/reactions.dart';
 import '../widgets/ornament_picker.dart';
 import '../models/decoration.dart';
+import '../services/making_photos.dart';
 import '../theme.dart';
 import 'photo_screen.dart';
 
@@ -25,6 +26,7 @@ const MethodChannel _arcore = MethodChannel('decor_lens/arcore');
 /// How tall the real decoration is, which sets how far apart the 3D labels
 /// and effects are spread.
 enum _SceneSize {
+  auto('Auto', 1.0),
   small('Table-top', 0.45),
   medium('Waist-high', 1.0),
   large('Person-high', 1.7);
@@ -58,7 +60,8 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
   bool _planeFound = false;
   String? _error;
 
-  _SceneSize _size = _SceneSize.medium;
+  _SceneSize _size = _SceneSize.auto;
+  bool _photosShown = false;
   int? _sceneId;
   bool _storyPlaying = false;
   Timer? _storyTimer;
@@ -200,6 +203,7 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
             _ornamentModels[args['id'] as int] = _ornament.id;
           }
           _selectedId = args['id'] as int;
+          _scales[args['id'] as int] = (args['scale'] as num?)?.toDouble() ?? 1;
         });
         if (args['kind'] == 'scene') {
           // Surfaces no longer need to be shown once the scene is down.
@@ -258,6 +262,8 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
       'kind': 'scene',
       'once': true,
       'height': s,
+      // Auto: sized from how far away the tapped spot is.
+      'auto': _size == _SceneSize.auto,
       'items': items,
     });
   }
@@ -334,6 +340,45 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
     });
   }
 
+  /// Shows or hides the making-of photos as boards beside the decoration.
+  Future<void> _togglePhotos() async {
+    final decoration = _decoration;
+    final sceneId = _sceneId;
+    final view = _view;
+    if (decoration == null || sceneId == null || view == null) return;
+    if (_photosShown) {
+      await view.invokeMethod('removeTag', {'tag': 'photos'});
+      setState(() => _photosShown = false);
+      return;
+    }
+    final s = _size.metres;
+    final items = <Map<String, dynamic>>[];
+    final photos = decoration.making.take(6).toList();
+    for (var i = 0; i < photos.length; i++) {
+      final file = MakingPhotos.file(photos[i]);
+      if (!await file.exists()) continue;
+      // Alternate right and left of the decoration, in two rows.
+      final side = i.isEven ? 1 : -1;
+      final column = i ~/ 2;
+      items.add({
+        'kind': 'image',
+        'png': await file.readAsBytes(),
+        'width': s * 0.42,
+        'x': side * s * (0.85 + 0.1 * (column % 2)),
+        'y': s * (0.95 - 0.42 * (column % 3)),
+        'z': s * 0.05,
+      });
+    }
+    if (items.isEmpty) return;
+    await view.invokeMethod('addItems', {
+      'id': sceneId,
+      'tag': 'photos',
+      'items': items,
+    });
+    Sfx.play('pop');
+    setState(() => _photosShown = true);
+  }
+
   Future<void> _reset() async {
     _storyTimer?.cancel();
     await _view?.invokeMethod('clear');
@@ -342,6 +387,7 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
       _sceneId = null;
       _storyPlaying = false;
       _ornamentIds.clear();
+      _photosShown = false;
       _selectedId = null;
       _scales.clear();
       _yaws.clear();
@@ -493,7 +539,8 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
           : 'Tap to add more. Drag to move, pinch to resize, twist to turn. '
                 'Tap an ornament and it answers.';
     }
-    return 'Walk around it. Drag to move it, pinch to resize, twist to turn.';
+    return 'Walk around it. The labels turn to face you and resize as you '
+        'move. Drag, pinch or twist to adjust.';
   }
 
   @override
@@ -701,6 +748,15 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
               padding: EdgeInsets.only(left: 6),
               child: Text('Adjust the labels', style: TextStyle(fontSize: 13)),
             ),
+            if (decoration != null && decoration.making.isNotEmpty)
+              IconButton(
+                tooltip: 'Making-of photos',
+                visualDensity: VisualDensity.compact,
+                isSelected: _photosShown,
+                onPressed: _togglePhotos,
+                icon: const Icon(Icons.photo_library_outlined),
+                selectedIcon: const Icon(Icons.photo_library),
+              ),
             const Spacer(),
             _adjustButtons(),
           ],

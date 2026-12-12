@@ -79,6 +79,10 @@ class ArDecorView(
         var userScale: Float = 1f
         var userYaw: Float = 0f
         var reaction: ValueAnimator? = null
+
+        /** Picture boards that turn to face the viewer and resize with distance. */
+        val boards = mutableListOf<Node>()
+        var placeDistance: Float = 1.5f
     }
 
     private val placed = mutableMapOf<Int, Placed>()
@@ -109,6 +113,9 @@ class ArDecorView(
                     planeReported = true
                     notify("onPlane", null)
                 }
+            }
+            if (frame.camera.trackingState == TrackingState.TRACKING) {
+                faceBoards(frame.camera.displayOrientedPose.translation)
             }
         },
     )
@@ -231,12 +238,25 @@ class ArDecorView(
             val id = nextId++
             placed[id] = target
             target.kind = action["kind"] as? String ?: "ornament"
+            if (action["auto"] == true) {
+                // Sized so the whole scene fits the view from where the user stands.
+                target.userScale = (target.placeDistance * 0.6f).coerceIn(0.3f, 3f)
+                target.group.scale = Scale(target.userScale)
+            }
             target.height = number(action["height"], 0.2f)
             @Suppress("UNCHECKED_CAST")
             val items = action["items"] as? List<Map<String, Any?>> ?: emptyList()
             addItems(target, items, null)
             if (action["once"] == true) tapAction = null
-            notify("onPlaced", mapOf("ok" to true, "id" to id, "kind" to action["kind"]))
+            notify(
+                "onPlaced",
+                mapOf(
+                    "ok" to true,
+                    "id" to id,
+                    "kind" to action["kind"],
+                    "scale" to target.userScale.toDouble(),
+                ),
+            )
         } catch (e: Exception) {
             Log.e(tag, "tap failed", e)
             notify("onError", e.message ?: "Could not place that here.")
@@ -278,7 +298,38 @@ class ArDecorView(
         group.rotation = Rotation(y = yaw)
         anchorNode.addChildNode(group)
         sceneView.addChildNode(anchorNode)
-        return Placed(anchorNode, group, yaw)
+        return Placed(anchorNode, group, yaw).also {
+            it.placeDistance = hypot(
+                hypot(eye[0] - spot[0], eye[1] - spot[1]),
+                eye[2] - spot[2],
+            ).coerceAtLeast(0.3f)
+        }
+    }
+
+    /**
+     * Every frame: turn each picture board to face the viewer, and resize it
+     * with distance so it stays readable from afar without filling the view
+     * up close.
+     */
+    private fun faceBoards(eye: FloatArray) {
+        for (target in placed.values) {
+            if (target.boards.isEmpty()) continue
+            try {
+                val groupYaw = target.group.rotation.y
+                for (board in target.boards) {
+                    val at = board.worldPosition
+                    val dx = eye[0] - at.x
+                    val dz = eye[2] - at.z
+                    val worldYaw = Math.toDegrees(atan2(dx.toDouble(), dz.toDouble())).toFloat()
+                    board.rotation = Rotation(y = worldYaw - groupYaw)
+                    val distance = hypot(hypot(dx, eye[1] - at.y), dz)
+                    val ratio = (distance / target.placeDistance).coerceIn(0.45f, 3f)
+                    board.scale = Scale(Math.pow(ratio.toDouble(), 0.75).toFloat())
+                }
+            } catch (e: Exception) {
+                Log.w(tag, "board update failed", e)
+            }
+        }
     }
 
     /** A happy jump with a full turn, for when something is tapped. */
@@ -395,6 +446,7 @@ class ArDecorView(
                     number(item["z"]),
                 )
                 target.group.addChildNode(node)
+                if (item["kind"] == "image") target.boards.add(node)
                 if (tagName != null) tagged.getOrPut(tagName) { mutableListOf() }.add(node)
             } catch (e: Exception) {
                 Log.e(tag, "item failed: ${item["asset"] ?: item["kind"]}", e)
@@ -437,6 +489,7 @@ class ArDecorView(
     private fun removeTag(tagName: String) {
         tagged.remove(tagName)?.forEach { node ->
             try {
+                placed.values.forEach { it.boards.remove(node) }
                 node.parent?.removeChildNode(node)
                 node.destroy()
             } catch (e: Exception) {

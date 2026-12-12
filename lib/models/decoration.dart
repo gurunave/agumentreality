@@ -51,6 +51,7 @@ class Decor {
     this.description = '',
     this.materials = const [],
     this.photos = const [],
+    this.making = const [],
     this.impactValue,
     this.impactLabel = '',
   });
@@ -65,6 +66,9 @@ class Decor {
 
   /// File names of bundled reference photos in assets/decorations/photos/.
   final List<String> photos;
+
+  /// File names of photos taken while it was being made (see MakingPhotos).
+  final List<String> making;
 
   /// Headline eco number shown in the floating bubble, for example 28 with
   /// the label "bottles saved from landfill". Optional.
@@ -82,6 +86,21 @@ class Decor {
     description: description,
     materials: materials,
     photos: photos,
+    making: making,
+    impactValue: impactValue,
+    impactLabel: impactLabel,
+  );
+
+  Decor withMaking(List<String> making) => Decor(
+    id: id,
+    name: name,
+    category: category,
+    team: team,
+    location: location,
+    description: description,
+    materials: materials,
+    photos: photos,
+    making: making,
     impactValue: impactValue,
     impactLabel: impactLabel,
   );
@@ -98,6 +117,7 @@ class Decor {
         MaterialItem.fromJson(m as Map<String, dynamic>),
     ],
     photos: [for (final p in (json['photos'] ?? const []) as List) p as String],
+    making: [for (final p in (json['making'] ?? const []) as List) p as String],
     impactValue: json['impactValue'] as num?,
     impactLabel: (json['impactLabel'] ?? '') as String,
   );
@@ -111,6 +131,7 @@ class Decor {
     'description': description,
     'materials': [for (final m in materials) m.toJson()],
     'photos': photos,
+    if (making.isNotEmpty) 'making': making,
     if (impactValue != null) 'impactValue': impactValue,
     if (impactLabel.isNotEmpty) 'impactLabel': impactLabel,
   };

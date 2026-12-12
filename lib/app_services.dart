@@ -1,5 +1,6 @@
 import 'services/decoration_store.dart';
 import 'services/embedder.dart';
+import 'services/making_photos.dart';
 import 'services/reference_store.dart';
 import 'services/settings_store.dart';
 
@@ -20,6 +21,7 @@ class AppServices {
   static Future<AppServices> start() async {
     final decorations = DecorationStore();
     final references = ReferenceStore();
+    await MakingPhotos.init();
     await decorations.load();
     await references.load();
     final settings = SettingsStore();
