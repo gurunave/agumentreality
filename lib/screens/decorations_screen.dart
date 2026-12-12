@@ -15,38 +15,43 @@ class DecorationsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final visitor = services.settings.visitor;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Decorations'),
-        actions: [
-          PopupMenuButton<String>(
-            tooltip: 'Copy to another device',
-            icon: const Icon(Icons.devices),
-            onSelected: (value) => value == 'send'
-                ? _sendBackup(context, services)
-                : _loadBackup(context, services),
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: 'send',
-                child: Text('Send everything to another device'),
-              ),
-              PopupMenuItem(
-                value: 'load',
-                child: Text('Load a file from another device'),
-              ),
-            ],
-          ),
-        ],
+        actions: visitor
+            ? null
+            : [
+                PopupMenuButton<String>(
+                  tooltip: 'Copy to another device',
+                  icon: const Icon(Icons.devices),
+                  onSelected: (value) => value == 'send'
+                      ? _sendBackup(context, services)
+                      : _loadBackup(context, services),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: 'send',
+                      child: Text('Send everything to another device'),
+                    ),
+                    PopupMenuItem(
+                      value: 'load',
+                      child: Text('Load a file from another device'),
+                    ),
+                  ],
+                ),
+              ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => EditScreen(services: services),
-          ),
-        ),
-        icon: const Icon(Icons.add),
-        label: const Text('Add decoration'),
-      ),
+      floatingActionButton: visitor
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => EditScreen(services: services),
+                ),
+              ),
+              icon: const Icon(Icons.add),
+              label: const Text('Add decoration'),
+            ),
       body: ListenableBuilder(
         listenable: Listenable.merge([
           services.decorations,

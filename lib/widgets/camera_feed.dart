@@ -2,6 +2,7 @@ import 'dart:io' show Platform;
 import 'dart:typed_data';
 
 import 'package:camera/camera.dart';
+import 'package:flutter/services.dart' show DeviceOrientation;
 import 'package:material_ui/material_ui.dart';
 
 import '../config.dart';
@@ -161,7 +162,12 @@ class CameraFeedState extends State<CameraFeed> with WidgetsBindingObserver {
         format: isYuv ? FrameFormat.yuv420 : FrameFormat.bgra8888,
         // Android hands over frames in sensor orientation; iOS frames are
         // already upright in portrait.
-        rotation: Platform.isAndroid ? camera.sensorOrientation : 0,
+        rotation: Platform.isAndroid
+            ? frameRotation(
+                camera.sensorOrientation,
+                _controller?.value.deviceOrientation,
+              )
+            : 0,
       );
       widget.onEmbedding(widget.embedder.embed(input));
     } catch (e) {
@@ -221,4 +227,16 @@ class CameraFeedState extends State<CameraFeed> with WidgetsBindingObserver {
       ),
     );
   }
+}
+
+/// How far a camera frame must be turned to appear upright, given how the
+/// sensor is mounted and how the device is being held (back camera).
+int frameRotation(int sensorOrientation, DeviceOrientation? device) {
+  final held = switch (device) {
+    DeviceOrientation.landscapeLeft => 90,
+    DeviceOrientation.portraitDown => 180,
+    DeviceOrientation.landscapeRight => 270,
+    _ => 0,
+  };
+  return (sensorOrientation - held + 360) % 360;
 }

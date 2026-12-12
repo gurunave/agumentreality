@@ -62,6 +62,9 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
 
   _SceneSize _size = _SceneSize.auto;
   bool _photosShown = false;
+
+  /// Whether the ring in the middle of the view is on a surface.
+  bool _aimOk = false;
   int? _sceneId;
   bool _storyPlaying = false;
   Timer? _storyTimer;
@@ -178,6 +181,8 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
         setState(() => _planeFound = true);
       case 'onError':
         setState(() => _error = '${call.arguments}');
+      case 'onAim':
+        setState(() => _aimOk = call.arguments == true);
       case 'onSelected':
         HapticFeedback.selectionClick();
         final id = (call.arguments as Map)['id'] as int;
@@ -415,6 +420,19 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
 
   double get _pixelRatio => MediaQuery.devicePixelRatioOf(context);
 
+  /// Places at the ring in the middle of the view.
+  void _placeAtCentre() {
+    final size = MediaQuery.sizeOf(context);
+    setState(() => _error = null);
+    _view?.invokeMethod('tap', {
+      'x': size.width / 2 * _pixelRatio,
+      'y': size.height / 2 * _pixelRatio,
+    });
+  }
+
+  /// True while a tap would put something new down.
+  bool get _placing => (_decoration != null && _sceneId == null) || _decorating;
+
   void _onTap(TapUpDetails details) {
     setState(() => _error = null);
     _view?.invokeMethod('tap', {
@@ -529,13 +547,14 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
     if (_speech != null) return '“${_speech!}”';
     if (decoration != null && _sceneId == null) {
       return _planeFound
-          ? 'Tap the floor or table right at the foot of ${decoration.name}'
+          ? 'Aim the gold ring at the foot of ${decoration.name}, then tap '
+                '"Place here" (or tap the spot)'
           : 'Move the phone slowly so it can find the floor or table, then tap at the foot of '
                 '${decoration.name}';
     }
     if (_decorating) {
       return _ornamentIds.isEmpty
-          ? 'Tap a surface to put the ornament there'
+          ? 'Aim the gold ring and tap "Place here", or tap a surface'
           : 'Tap to add more. Drag to move, pinch to resize, twist to turn. '
                 'Tap an ornament and it answers.';
     }
@@ -640,6 +659,14 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
                       ),
                     ),
                   ),
+                  if (_placing && _aimOk) ...[
+                    const SizedBox(height: 10),
+                    FilledButton.icon(
+                      onPressed: _placeAtCentre,
+                      icon: const Icon(Icons.add_location_alt_outlined),
+                      label: const Text('Place here'),
+                    ),
+                  ],
                   const Spacer(),
                   _panel(decoration),
                 ],
@@ -763,13 +790,17 @@ class _Ar3dScreenState extends State<Ar3dScreen> {
         ),
       ];
     }
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-      decoration: BoxDecoration(
-        color: kCream,
-        borderRadius: BorderRadius.circular(22),
+    // On a tablet the panel stays a comfortable width.
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 520),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+        decoration: BoxDecoration(
+          color: kCream,
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: children),
       ),
-      child: Column(mainAxisSize: MainAxisSize.min, children: children),
     );
   }
 

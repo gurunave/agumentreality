@@ -20,6 +20,12 @@ class SettingsStore extends ChangeNotifier {
   /// Read each decoration's eco story aloud when it is recognised.
   bool narration = true;
 
+  /// Everything silent: no music, voice or sound effects.
+  bool muted = false;
+
+  /// Visitor mode: editing, teaching and deleting are hidden.
+  bool visitor = false;
+
   Future<void> load() async {
     final dir = await getApplicationDocumentsDirectory();
     _file = File('${dir.path}/settings.json');
@@ -31,6 +37,8 @@ class SettingsStore extends ChangeNotifier {
         steady = (json['steady'] ?? true) as bool;
         music = (json['music'] ?? true) as bool;
         narration = (json['narration'] ?? true) as bool;
+        muted = (json['muted'] ?? false) as bool;
+        visitor = (json['visitor'] ?? false) as bool;
       } catch (e) {
         debugPrint('Could not read settings: $e');
       }
@@ -43,11 +51,15 @@ class SettingsStore extends ChangeNotifier {
     bool? steady,
     bool? music,
     bool? narration,
+    bool? muted,
+    bool? visitor,
   }) async {
     this.arEffects = arEffects ?? this.arEffects;
     this.steady = steady ?? this.steady;
     this.music = music ?? this.music;
     this.narration = narration ?? this.narration;
+    this.muted = muted ?? this.muted;
+    this.visitor = visitor ?? this.visitor;
     notifyListeners();
     await _file?.writeAsString(
       jsonEncode({
@@ -55,6 +67,8 @@ class SettingsStore extends ChangeNotifier {
         'steady': this.steady,
         'music': this.music,
         'narration': this.narration,
+        'muted': this.muted,
+        'visitor': this.visitor,
       }),
     );
   }

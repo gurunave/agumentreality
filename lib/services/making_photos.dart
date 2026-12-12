@@ -25,7 +25,12 @@ class MakingPhotos {
   static Future<String?> pickAndImport() async {
     final picked = await FilePicker.pickFile(type: FileType.image);
     if (picked == null) return null;
-    final jpeg = await compute(_shrink, await picked.readAsBytes());
+    return importBytes(await picked.readAsBytes());
+  }
+
+  /// Shrinks and stores a picture given as encoded bytes.
+  static Future<String?> importBytes(Uint8List bytes) async {
+    final jpeg = await compute(_shrink, bytes);
     if (jpeg == null) return null;
     return save(jpeg);
   }

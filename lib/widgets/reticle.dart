@@ -3,8 +3,8 @@ import 'package:material_ui/material_ui.dart';
 /// The square area the app looks at, centred on the screen.
 Rect reticleRect(Size size) => Rect.fromCenter(
   center: size.center(Offset.zero),
-  width: size.width * 0.78,
-  height: size.width * 0.78,
+  width: size.shortestSide * 0.78,
+  height: size.shortestSide * 0.78,
 );
 
 /// Corner brackets marking the square area the app looks at.
@@ -17,7 +17,7 @@ class Reticle extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final side = constraints.maxWidth * 0.78;
+        final side = constraints.biggest.shortestSide * 0.78;
         return Center(
           child: TweenAnimationBuilder<Color?>(
             tween: ColorTween(end: color),

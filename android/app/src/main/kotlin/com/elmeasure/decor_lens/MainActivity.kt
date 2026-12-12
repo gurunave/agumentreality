@@ -1,8 +1,12 @@
 package com.elmeasure.decor_lens
 
+import android.content.ContentValues
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.SoundPool
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.speech.tts.TextToSpeech
 import android.util.Log
 import com.google.ar.core.ArCoreApk
@@ -169,6 +173,42 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 else -> result.notImplemented()
+            }
+        }
+
+        // Saves a picture straight into the phone's gallery.
+        MethodChannel(messenger, "decor_lens/gallery").setMethodCallHandler { call, result ->
+            if (call.method != "savePng") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val bytes = call.argument<ByteArray>("bytes")
+            if (bytes == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                // Older Android needs a storage permission; the app shares instead.
+                result.success(false)
+                return@setMethodCallHandler
+            }
+            try {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, "christmas-2026-${System.currentTimeMillis()}.png")
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Decor Lens")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                val uri = contentResolver.insert(collection, values)
+                if (uri == null) {
+                    result.success(false)
+                    return@setMethodCallHandler
+                }
+                contentResolver.openOutputStream(uri).use { it?.write(bytes) }
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                contentResolver.update(uri, values, null, null)
+                result.success(true)
+            } catch (e: Exception) {
+                Log.w("DecorLens", "gallery save failed", e)
+                result.success(false)
             }
         }
 

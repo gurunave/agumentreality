@@ -1,8 +1,8 @@
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -30,24 +30,28 @@ class _PhotoScreenState extends State<PhotoScreen> {
   bool _framed = true;
   bool _busy = false;
 
+  /// The picture as shown: with the frame if it is switched on.
+  Future<Uint8List> _render() async {
+    final boundary = _frameKey.currentContext?.findRenderObject();
+    if (_framed && boundary is RenderRepaintBoundary) {
+      final image = await boundary.toImage(pixelRatio: 3);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      image.dispose();
+      if (data != null) return data.buffer.asUint8List();
+    }
+    return widget.png;
+  }
+
   Future<void> _share() async {
     if (_busy) return;
     setState(() => _busy = true);
     final messenger = ScaffoldMessenger.of(context);
     try {
-      var bytes = widget.png;
-      final boundary = _frameKey.currentContext?.findRenderObject();
-      if (_framed && boundary is RenderRepaintBoundary) {
-        final image = await boundary.toImage(pixelRatio: 3);
-        final data = await image.toByteData(format: ui.ImageByteFormat.png);
-        image.dispose();
-        if (data != null) bytes = data.buffer.asUint8List();
-      }
       final dir = await getTemporaryDirectory();
       final file = File(
         '${dir.path}/christmas-2026-${DateTime.now().millisecondsSinceEpoch}.png',
       );
-      await file.writeAsBytes(bytes);
+      await file.writeAsBytes(await _render());
       await SharePlus.instance.share(
         ShareParams(
           files: [XFile(file.path, mimeType: 'image/png')],
@@ -60,6 +64,32 @@ class _PhotoScreenState extends State<PhotoScreen> {
       );
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// One tap: straight into the gallery. Falls back to the share sheet
+  /// where that isn't possible.
+  Future<void> _save() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final messenger = ScaffoldMessenger.of(context);
+    var saved = false;
+    try {
+      saved =
+          await const MethodChannel('decor_lens/gallery')
+              .invokeMethod<bool>('savePng', {'bytes': await _render()}) ??
+          false;
+    } catch (_) {
+      saved = false;
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (saved) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Saved to the gallery, in "Decor Lens".')),
+      );
+    } else {
+      await _share();
     }
   }
 
@@ -116,9 +146,16 @@ class _PhotoScreenState extends State<PhotoScreen> {
                       backgroundColor: kCream,
                       foregroundColor: kPine,
                     ),
+                    onPressed: _busy ? null : _save,
+                    icon: const Icon(Icons.download),
+                    label: const Text('Save'),
+                  ),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: 'Share',
+                    color: kCream,
                     onPressed: _busy ? null : _share,
                     icon: const Icon(Icons.ios_share),
-                    label: const Text('Save or share'),
                   ),
                 ],
               ),

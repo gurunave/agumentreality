@@ -1241,6 +1241,21 @@ def thumbnail(name, parts, size=160, ss=3):
         os.path.join(OUT, "thumbs", f"{name}.png"), optimize=True)
 
 
+def marker_model():
+    """The ring that shows where something will be placed in 3D AR."""
+    gold = Mesh("#FFD75A", roughness=0.4, emissive=0.9, tex="")
+    torus(gold, (0, 0.012, 0), 0.5, 0.022, axis="y", segments=48, sides=8)
+    lathe(gold, [(0.06, 0.004), (0.06, 0.016)], 20)
+    for k in range(4):
+        a = k * math.pi / 2
+        tube(gold, (0.5 * math.cos(a), 0.012, 0.5 * math.sin(a)),
+             (0.36 * math.cos(a), 0.012, 0.36 * math.sin(a)), 0.014, 8)
+    g = Glb()
+    node = g.node(g.mesh([(gold, True)]), name="marker")
+    g.animate("pulse", motion_tracks(node, {"pulse": (0.06, 1.5), "spin": 6.0}))
+    g.save("marker.glb")
+
+
 def snow_model():
     """Flakes falling through a 1.6 x 1.8 x 1.6 box, looping every 8 s."""
     g = Glb()
@@ -1334,3 +1349,4 @@ if __name__ == "__main__":
         story_model(name, build())
         thumbnail(f"raw_{name}", build())
     snow_model()
+    marker_model()

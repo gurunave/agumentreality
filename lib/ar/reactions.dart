@@ -102,15 +102,21 @@ Reaction reactionFor(String model, Decor? decoration, [math.Random? random]) {
 class Sfx {
   static const _channel = MethodChannel('decor_lens/sound');
 
-  static Future<void> play(String name) => _call('play', {'name': name});
+  /// When true nothing makes a sound.
+  static bool muted = false;
 
-  static Future<void> speak(String text, {double pitch = 1.0}) =>
-      _call('speak', {'text': text, 'pitch': pitch});
+  static Future<void> play(String name) async {
+    if (!muted) await _call('play', {'name': name});
+  }
+
+  static Future<void> speak(String text, {double pitch = 1.0}) async {
+    if (!muted) await _call('speak', {'text': text, 'pitch': pitch});
+  }
 
   static Future<void> stop() => _call('stop', null);
 
   /// Starts or pauses the background music.
-  static Future<void> music(bool on) => _call('music', {'on': on});
+  static Future<void> music(bool on) => _call('music', {'on': on && !muted});
 
   static Future<void> react(Reaction reaction) async {
     await play(reaction.sound);

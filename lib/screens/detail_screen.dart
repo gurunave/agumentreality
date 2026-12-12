@@ -8,6 +8,7 @@ import '../theme.dart';
 import '../widgets/materials_view.dart';
 import 'ar3d_screen.dart';
 import 'edit_screen.dart';
+import 'making_camera_screen.dart';
 import 'making_screen.dart';
 import 'pin_screen.dart';
 import 'teach_screen.dart';
@@ -46,42 +47,85 @@ class DetailScreen extends StatelessWidget {
       ),
     );
     if (confirmed != true || !context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final shots = services.references.exportJson()[decorationId];
     Navigator.of(context).pop();
     await services.references.clearTaught(decorationId);
     await services.decorations.remove(decorationId);
+    messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 6),
+        content: Text('Deleted "${decoration.name}".'),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () async {
+            await services.decorations.save(decoration);
+            if (shots != null) {
+              await services.references.importJson({decorationId: shots});
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _forget(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final shots = services.references.exportJson()[decorationId];
+    await services.references.clearTaught(decorationId);
+    if (shots == null) return;
+    messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 6),
+        content: const Text('Taught shots forgotten.'),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () =>
+              services.references.importJson({decorationId: shots}),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([services.decorations, services.references]),
+      listenable: Listenable.merge([
+        services.decorations,
+        services.references,
+        services.settings,
+      ]),
       builder: (context, _) {
         final d = services.decorations.byId(decorationId);
         if (d == null) return const Scaffold(body: SizedBox.shrink());
         final shots = services.references.totalCount(d.id);
         final taught = services.references.taughtCount(d.id);
+        final visitor = services.settings.visitor;
         final subtitle = [
           d.team,
           d.location,
         ].where((s) => s.isNotEmpty).join(' · ');
         return Scaffold(
           appBar: AppBar(
-            actions: [
-              IconButton(
-                tooltip: 'Edit',
-                icon: const Icon(Icons.edit_outlined),
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => EditScreen(services: services, existing: d),
-                  ),
-                ),
-              ),
-              IconButton(
-                tooltip: 'Delete',
-                icon: const Icon(Icons.delete_outline),
-                onPressed: () => _delete(context),
-              ),
-            ],
+            actions: visitor
+                ? null
+                : [
+                    IconButton(
+                      tooltip: 'Edit',
+                      icon: const Icon(Icons.edit_outlined),
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              EditScreen(services: services, existing: d),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Delete',
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () => _delete(context),
+                    ),
+                  ],
           ),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
@@ -128,8 +172,10 @@ class DetailScreen extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               if (d.materials.isEmpty)
-                const Text(
-                  'No materials listed yet. Tap the pencil to add them.',
+                Text(
+                  visitor
+                      ? 'No materials listed yet.'
+                      : 'No materials listed yet. Tap the pencil to add them.',
                 )
               else ...[
                 EcoMeter(decoration: d),
@@ -149,85 +195,98 @@ class DetailScreen extends StatelessWidget {
                   ),
               ],
               const SizedBox(height: 26),
-              _MakingCard(services: services, decoration: d),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: kInk.withValues(alpha: 0.12)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Camera recognition',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
+              if (!visitor || d.making.isNotEmpty) ...[
+                _MakingCard(services: services, decoration: d),
+                const SizedBox(height: 16),
+              ],
+              if (!visitor)
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: kInk.withValues(alpha: 0.12)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Camera recognition',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      shots == 0
-                          ? 'The camera does not know this decoration yet. Stand in front of it '
-                                'and save about $kSuggestedShots shots from different angles.'
-                          : 'Taught with $shots shots. Add more if it is slow to recognise.',
-                    ),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        FilledButton.icon(
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => TeachScreen(
-                                services: services,
-                                decorationId: d.id,
-                              ),
-                            ),
-                          ),
-                          icon: const Icon(Icons.center_focus_strong),
-                          label: const Text('Teach the camera'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => Ar3dScreen(
-                                services: services,
-                                decorationId: d.id,
-                              ),
-                            ),
-                          ),
-                          icon: const Icon(Icons.view_in_ar),
-                          label: const Text('Open in 3D AR'),
-                        ),
-                        if (d.materials.isNotEmpty)
-                          OutlinedButton.icon(
+                      const SizedBox(height: 4),
+                      Text(
+                        shots == 0
+                            ? 'The camera does not know this decoration yet. Stand in front of it '
+                                  'and save about $kSuggestedShots shots from different angles.'
+                            : 'Taught with $shots shots. Add more if it is slow to recognise.',
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.icon(
                             onPressed: () => Navigator.of(context).push(
                               MaterialPageRoute<void>(
-                                builder: (_) => PinScreen(
+                                builder: (_) => TeachScreen(
                                   services: services,
                                   decorationId: d.id,
                                 ),
                               ),
                             ),
-                            icon: const Icon(Icons.push_pin_outlined),
-                            label: const Text('Place material labels'),
+                            icon: const Icon(Icons.center_focus_strong),
+                            label: const Text('Teach the camera'),
                           ),
-                        if (taught > 0)
-                          OutlinedButton(
-                            onPressed: () =>
-                                services.references.clearTaught(d.id),
-                            child: const Text('Forget taught shots'),
+                          OutlinedButton.icon(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => Ar3dScreen(
+                                  services: services,
+                                  decorationId: d.id,
+                                ),
+                              ),
+                            ),
+                            icon: const Icon(Icons.view_in_ar),
+                            label: const Text('Open in 3D AR'),
                           ),
-                      ],
-                    ),
-                  ],
+                          if (d.materials.isNotEmpty)
+                            OutlinedButton.icon(
+                              onPressed: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => PinScreen(
+                                    services: services,
+                                    decorationId: d.id,
+                                  ),
+                                ),
+                              ),
+                              icon: const Icon(Icons.push_pin_outlined),
+                              label: const Text('Place material labels'),
+                            ),
+                          if (taught > 0)
+                            OutlinedButton(
+                              onPressed: () => _forget(context),
+                              child: const Text('Forget taught shots'),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-              ),
+              if (visitor)
+                FilledButton.icon(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          Ar3dScreen(services: services, decorationId: d.id),
+                    ),
+                  ),
+                  icon: const Icon(Icons.view_in_ar),
+                  label: const Text('Open in 3D AR'),
+                ),
             ],
           ),
         );
@@ -259,19 +318,54 @@ class _MakingCard extends StatelessWidget {
     }
   }
 
-  Future<void> _remove(String name) async {
+  Future<void> _takePhotos(BuildContext context) async {
+    final names = await Navigator.of(context).push<List<String>>(
+      MaterialPageRoute(builder: (_) => MakingCameraScreen(services: services)),
+    );
+    if (names == null || names.isEmpty) return;
     final current = services.decorations.byId(decoration.id) ?? decoration;
     await services.decorations.save(
-      current.withMaking([
-        for (final p in current.making)
+      current.withMaking([...current.making, ...names]),
+    );
+  }
+
+  /// Takes the photo off the decoration. The file itself is only deleted
+  /// once the chance to undo has passed.
+  Future<void> _remove(BuildContext context, String name) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final before = services.decorations.byId(decoration.id) ?? decoration;
+    await services.decorations.save(
+      before.withMaking([
+        for (final p in before.making)
           if (p != name) p,
       ]),
     );
-    await MakingPhotos.delete(name);
+    var undone = false;
+    final bar = messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 6),
+        content: const Text('Photo removed.'),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () async {
+            undone = true;
+            final now = services.decorations.byId(decoration.id);
+            if (now != null && !now.making.contains(name)) {
+              await services.decorations.save(
+                now.withMaking([...now.making, name]),
+              );
+            }
+          },
+        ),
+      ),
+    );
+    await bar.closed;
+    if (!undone) await MakingPhotos.delete(name);
   }
 
   @override
   Widget build(BuildContext context) {
+    final visitor = services.settings.visitor;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -288,21 +382,38 @@ class _MakingCard extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            decoration.making.isEmpty
+            decoration.making.isEmpty && !visitor
                 ? 'Add pictures of the team building it. They show on the '
                       'camera screen and in 3D AR.'
                 : 'Tap a photo to see it large.',
           ),
           if (decoration.making.isNotEmpty) ...[
             const SizedBox(height: 12),
-            MakingStrip(decoration: decoration, height: 84, onRemove: _remove),
+            MakingStrip(
+              decoration: decoration,
+              height: 84,
+              onRemove: visitor ? null : (name) => _remove(context, name),
+            ),
           ],
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: () => _add(context),
-            icon: const Icon(Icons.add_photo_alternate_outlined),
-            label: const Text('Add a photo'),
-          ),
+          if (!visitor) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.tonalIcon(
+                  onPressed: () => _takePhotos(context),
+                  icon: const Icon(Icons.photo_camera_outlined),
+                  label: const Text('Take photos'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _add(context),
+                  icon: const Icon(Icons.add_photo_alternate_outlined),
+                  label: const Text('From gallery'),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

@@ -92,6 +92,12 @@ class ArDecorView(
     private var tapAction: Map<String, Any?>? = null
     private var disposed = false
 
+    /** A ring on the surface under the middle of the view: where a tap on
+     *  "Place here" will put things. */
+    private var marker: ModelNode? = null
+    private var markerFailed = false
+    private var aimOk = false
+
     private val sceneView: ARSceneView = ARSceneView(
         context = context,
         sharedLifecycle = lifecycle,
@@ -114,6 +120,7 @@ class ArDecorView(
                     notify("onPlane", null)
                 }
             }
+            updateMarker()
             if (frame.camera.trackingState == TrackingState.TRACKING) {
                 faceBoards(frame.camera.displayOrientedPose.translation)
             }
@@ -329,6 +336,64 @@ class ArDecorView(
             } catch (e: Exception) {
                 Log.w(tag, "board update failed", e)
             }
+        }
+    }
+
+    /** Moves the placement ring to the surface under the middle of the view. */
+    private fun updateMarker() {
+        val action = tapAction
+        val frame = sceneView.frame
+        var spot: FloatArray? = null
+        if (action != null && frame != null &&
+            frame.camera.trackingState == TrackingState.TRACKING
+        ) {
+            try {
+                spot = frame.hitTest(sceneView.width / 2f, sceneView.height / 2f)
+                    .firstOrNull { candidate ->
+                        val trackable = candidate.trackable
+                        trackable is Plane &&
+                            trackable.trackingState == TrackingState.TRACKING &&
+                            trackable.isPoseInPolygon(candidate.hitPose)
+                    }?.hitPose?.translation
+            } catch (e: Exception) {
+                Log.w(tag, "aim failed", e)
+            }
+        }
+        val ok = spot != null
+        if (ok != aimOk) {
+            aimOk = ok
+            notify("onAim", ok)
+        }
+        if (spot == null || action == null || frame == null) {
+            marker?.isVisible = false
+            return
+        }
+        try {
+            val node = marker ?: run {
+                if (markerFailed) return
+                val key = FlutterInjector.instance().flutterLoader()
+                    .getLookupKeyForAsset("assets/models3d/marker.glb")
+                ModelNode(modelInstance = sceneView.modelLoader.createModelInstance(key)).also {
+                    it.isPositionEditable = false
+                    it.isRotationEditable = false
+                    it.isScaleEditable = false
+                    sceneView.addChildNode(it)
+                    marker = it
+                }
+            }
+            // As wide as the thing about to be placed will stand tall.
+            var size = number(action["height"], 0.2f)
+            if (action["auto"] == true) {
+                val eye = frame.camera.displayOrientedPose.translation
+                val distance = hypot(hypot(eye[0] - spot[0], eye[1] - spot[1]), eye[2] - spot[2])
+                size *= (distance * 0.6f).coerceIn(0.3f, 3f)
+            }
+            node.worldPosition = Position(spot[0], spot[1], spot[2])
+            node.scale = Scale(size.coerceIn(0.12f, 2.5f) * 0.7f)
+            node.isVisible = true
+        } catch (e: Exception) {
+            markerFailed = true
+            Log.w(tag, "marker failed", e)
         }
     }
 

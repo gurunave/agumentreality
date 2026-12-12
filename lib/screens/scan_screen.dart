@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../app_services.dart';
+import '../config.dart';
 import '../ar/ar_scene.dart';
 import '../ar/glyphs.dart';
 import '../ar/models3d.dart';
@@ -72,6 +73,18 @@ class _ScanScreenState extends State<ScanScreen> {
   double _gestureSize = 64;
   double _gestureRotation = 0;
   Offset _gestureGrip = Offset.zero;
+
+  /// A decoration chosen from the list when the camera can't recognise it.
+  bool _manual = false;
+
+  /// How close the best guess is to counting as a match (0..1), and when
+  /// the camera last had nothing to show, for the scanning tips.
+  double _closeness = 0;
+  DateTime _searchingSince = DateTime.now();
+  bool _tabletChecked = false;
+  bool _tip = false;
+  bool _landscape = false;
+
   bool _demo = false;
   Timer? _demoTimer;
   List<String> _demoIds = const [];
@@ -104,16 +117,126 @@ class _ScanScreenState extends State<ScanScreen> {
 
   void _applySettings() {
     final settings = widget.services.settings;
-    if (_tracker.enabled != settings.steady) _tracker.enabled = settings.steady;
-    if (settings.arEffects && settings.steady && _cameraOn) {
+    final steady = settings.steady && !_landscape;
+    if (_tracker.enabled != steady) _tracker.enabled = steady;
+    if (settings.arEffects && steady && _cameraOn) {
       _tracker.start();
     } else {
       _tracker.stop();
     }
-    if (_musicOn != settings.music) {
-      _musicOn = settings.music;
-      Sfx.music(settings.music);
+    final music = settings.music && !settings.muted;
+    if (Sfx.muted != settings.muted) {
+      Sfx.muted = settings.muted;
+      if (settings.muted) Sfx.stop();
     }
+    if (_musicOn != music) {
+      _musicOn = music;
+      Sfx.music(music);
+    }
+  }
+
+  /// Lets the user pick the decoration when the camera can't.
+  Future<void> _chooseByHand() async {
+    final items = widget.services.decorations.items;
+    final id = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text(
+                'Which decoration is this?',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+              ),
+            ),
+            for (final d in items)
+              ListTile(
+                title: Text(d.name),
+                subtitle: Text(d.category),
+                onTap: () => Navigator.of(context).pop(d.id),
+              ),
+          ],
+        ),
+      ),
+    );
+    final d = id == null ? null : widget.services.decorations.byId(id);
+    if (d == null || !mounted) return;
+    _tracker.reset();
+    Sfx.play('sparkle');
+    if (widget.services.settings.narration) Sfx.speak(narrationFor(d));
+    setState(() {
+      _manual = true;
+      _shownId = d.id;
+      _score = 1;
+      _storyPlaying = false;
+    });
+  }
+
+  void _scanAgain() {
+    Sfx.stop();
+    _smoother.reset();
+    _searchingSince = DateTime.now();
+    setState(() {
+      _manual = false;
+      _shownId = null;
+      _closeness = 0;
+      _storyPlaying = false;
+    });
+  }
+
+  /// Visitor mode hides everything that changes data. Leaving it asks first,
+  /// so a visitor doesn't switch it off by accident.
+  Future<void> _toggleVisitor() async {
+    final settings = widget.services.settings;
+    if (!settings.visitor) {
+      await settings.update(visitor: true);
+      return;
+    }
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Leave visitor mode?'),
+        content: const Text(
+          'Editing, teaching and deleting become available again.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Stay'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Leave'),
+          ),
+        ],
+      ),
+    );
+    if (leave == true) await settings.update(visitor: false);
+  }
+
+  /// What to tell someone who is scanning and not getting a match.
+  String _scanHint(bool nothingTaught, bool visitor) {
+    if (nothingTaught) {
+      return visitor
+          ? 'No decoration has been taught to the camera yet.'
+          : 'The camera has not been taught any decoration yet. '
+                'Open the list, pick one and tap "Teach the camera".';
+    }
+    final waited = DateTime.now().difference(_searchingSince).inSeconds;
+    if (waited < 8) {
+      return _closeness > 0.75
+          ? 'Almost there, hold steady'
+          : 'Point the camera at a decoration';
+    }
+    if (_closeness > 0.75) {
+      return 'Nearly recognised. Fill the frame with the decoration and '
+          'hold steady.';
+    }
+    return 'Not recognised yet. Move closer, try more light, or choose it '
+        'from the list below.';
   }
 
   // ---- Demo mode: the whole show plays by itself, for an audience.
@@ -232,7 +355,18 @@ class _ScanScreenState extends State<ScanScreen> {
     final shown = _smoother.add(
       candidate != null && candidate.accepted ? candidate.id : null,
     );
-    if (!mounted || _demo) return;
+    if (!mounted || _demo || _manual) return;
+    final closeness = candidate == null
+        ? 0.0
+        : (candidate.score / kMatchThreshold).clamp(0.0, 1.0);
+    if (shown == null && (closeness - _closeness).abs() > 0.04) {
+      setState(() => _closeness = closeness);
+    }
+    if (shown == null && _shownId != null) _searchingSince = DateTime.now();
+    final tip =
+        shown == null &&
+        DateTime.now().difference(_searchingSince).inSeconds >= 8;
+    if (tip != _tip) setState(() => _tip = tip);
     if (shown != null && shown != _shownId) {
       // A decoration was just recognised: chime and tell its story.
       Sfx.play('sparkle');
@@ -261,6 +395,8 @@ class _ScanScreenState extends State<ScanScreen> {
   Future<void> _open(Widget screen) async {
     if (_demo) _stopDemo();
     Sfx.stop();
+    _manual = false;
+    _searchingSince = DateTime.now();
     setState(() {
       _cameraOn = false;
       _shownId = null;
@@ -444,6 +580,8 @@ class _ScanScreenState extends State<ScanScreen> {
             if (settings.narration == false) Sfx.stop();
           case 'demo':
             _demo ? _stopDemo() : _startDemo();
+          case 'visitor':
+            _toggleVisitor();
           case 'clear':
             setState(() {
               _stickers.clear();
@@ -476,6 +614,11 @@ class _ScanScreenState extends State<ScanScreen> {
           value: 'narration',
           checked: settings.narration,
           child: const Text('Read the eco story aloud'),
+        ),
+        CheckedPopupMenuItem(
+          value: 'visitor',
+          checked: settings.visitor,
+          child: const Text('Visitor mode'),
         ),
         PopupMenuItem(
           value: 'demo',
@@ -517,6 +660,21 @@ class _ScanScreenState extends State<ScanScreen> {
           return LayoutBuilder(
             builder: (context, constraints) {
               final size = constraints.biggest;
+              final landscape = size.width > size.height;
+              if (!_tabletChecked && size.shortestSide > 0) {
+                _tabletChecked = true;
+                // Tablets may be turned sideways; phones stay upright.
+                if (size.shortestSide >= 600) {
+                  SystemChrome.setPreferredOrientations(const []);
+                }
+              }
+              // The motion sensor maths assumes an upright device.
+              if (_landscape != landscape) {
+                _landscape = landscape;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _applySettings();
+                });
+              }
               return Stack(
                 fit: StackFit.expand,
                 children: [
@@ -578,154 +736,220 @@ class _ScanScreenState extends State<ScanScreen> {
                     SafeArea(
                       child: Padding(
                         padding: const EdgeInsets.all(16),
-                        child: Column(
-                          children: [
-                            Row(
+                        child: Align(
+                          alignment: landscape
+                              ? Alignment.centerRight
+                              : Alignment.center,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: landscape ? 440 : 560,
+                            ),
+                            child: Column(
                               children: [
-                                const _Pill(
-                                  child: Text(
-                                    'Decor Lens',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 16,
+                                Row(
+                                  children: [
+                                    const _Pill(
+                                      child: Text(
+                                        'Decor Lens',
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 16,
+                                        ),
+                                      ),
                                     ),
-                                  ),
+                                    const Spacer(),
+                                    IconButton(
+                                      tooltip: services.settings.muted
+                                          ? 'Turn sound on'
+                                          : 'Silence',
+                                      style: IconButton.styleFrom(
+                                        backgroundColor: Colors.black
+                                            .withValues(alpha: 0.45),
+                                        foregroundColor: Colors.white,
+                                      ),
+                                      onPressed: () => services.settings.update(
+                                        muted: !services.settings.muted,
+                                      ),
+                                      icon: Icon(
+                                        services.settings.muted
+                                            ? Icons.volume_off
+                                            : Icons.volume_up,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _menu(),
+                                    const SizedBox(width: 8),
+                                    FilledButton.tonalIcon(
+                                      onPressed: () => _open(
+                                        DecorationsScreen(services: services),
+                                      ),
+                                      icon: const Icon(Icons.list_alt),
+                                      label: const Text('List'),
+                                    ),
+                                  ],
                                 ),
                                 const Spacer(),
-                                _menu(),
-                                const SizedBox(width: 8),
-                                FilledButton.tonalIcon(
-                                  onPressed: () => _open(
-                                    DecorationsScreen(services: services),
-                                  ),
-                                  icon: const Icon(Icons.list_alt),
-                                  label: const Text('List'),
-                                ),
-                              ],
-                            ),
-                            const Spacer(),
-                            if (_demo)
-                              FilledButton.tonalIcon(
-                                onPressed: _stopDemo,
-                                icon: const Icon(Icons.stop),
-                                label: const Text('Stop the demo show'),
-                              )
-                            else if (_decorating)
-                              _DecoratePanel(
-                                selected: _ornament,
-                                onSelect: (g) => setState(() => _ornament = g),
-                                canUndo: _stickers.isNotEmpty,
-                                onUndo: _removeSticker,
-                                onAdjust: _selectedSticker == null
-                                    ? null
-                                    : _nudgeSticker,
-                                busy: _takingPhoto,
-                                onPhoto: _takePhoto,
-                                onDone: () =>
-                                    setState(() => _decorating = false),
-                              )
-                            else
-                              AnimatedSwitcher(
-                                duration: const Duration(milliseconds: 300),
-                                switchInCurve: Curves.easeOutCubic,
-                                transitionBuilder: (child, animation) =>
-                                    FadeTransition(
-                                      opacity: animation,
-                                      child: SlideTransition(
-                                        position: Tween(
-                                          begin: const Offset(0, 0.15),
-                                          end: Offset.zero,
-                                        ).animate(animation),
-                                        child: child,
-                                      ),
+                                if (_manual && !_demo && !_decorating)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: FilledButton.tonalIcon(
+                                      onPressed: _scanAgain,
+                                      icon: const Icon(Icons.center_focus_weak),
+                                      label: const Text('Scan again'),
                                     ),
-                                child: shown == null
-                                    ? Column(
-                                        key: ValueKey(nothingTaught),
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          _Hint(
-                                            text: nothingTaught
-                                                ? 'The camera has not been taught any decoration yet. '
-                                                      'Open the list, pick one and tap "Teach the camera".'
-                                                : 'Point the camera at a decoration',
+                                  ),
+                                if (_demo)
+                                  FilledButton.tonalIcon(
+                                    onPressed: _stopDemo,
+                                    icon: const Icon(Icons.stop),
+                                    label: const Text('Stop the demo show'),
+                                  )
+                                else if (_decorating)
+                                  _DecoratePanel(
+                                    selected: _ornament,
+                                    onSelect: (g) =>
+                                        setState(() => _ornament = g),
+                                    canUndo: _stickers.isNotEmpty,
+                                    onUndo: _removeSticker,
+                                    onAdjust: _selectedSticker == null
+                                        ? null
+                                        : _nudgeSticker,
+                                    busy: _takingPhoto,
+                                    onPhoto: _takePhoto,
+                                    onDone: () =>
+                                        setState(() => _decorating = false),
+                                  )
+                                else
+                                  AnimatedSwitcher(
+                                    duration: const Duration(milliseconds: 300),
+                                    switchInCurve: Curves.easeOutCubic,
+                                    transitionBuilder: (child, animation) =>
+                                        FadeTransition(
+                                          opacity: animation,
+                                          child: SlideTransition(
+                                            position: Tween(
+                                              begin: const Offset(0, 0.15),
+                                              end: Offset.zero,
+                                            ).animate(animation),
+                                            child: child,
                                           ),
-                                          const SizedBox(height: 10),
-                                          FilledButton.tonalIcon(
-                                            onPressed: () => setState(
+                                        ),
+                                    child: shown == null
+                                        ? Column(
+                                            key: ValueKey(nothingTaught),
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              _Hint(
+                                                text: _scanHint(
+                                                  nothingTaught,
+                                                  services.settings.visitor,
+                                                ),
+                                                progress: nothingTaught
+                                                    ? null
+                                                    : _closeness,
+                                              ),
+                                              const SizedBox(height: 10),
+                                              if (services
+                                                  .decorations
+                                                  .items
+                                                  .isNotEmpty) ...[
+                                                FilledButton.tonalIcon(
+                                                  onPressed: _chooseByHand,
+                                                  icon: const Icon(
+                                                    Icons.touch_app_outlined,
+                                                  ),
+                                                  label: const Text(
+                                                    'Not recognised? Choose it',
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 8),
+                                              ],
+                                              FilledButton.tonalIcon(
+                                                onPressed: () => setState(
+                                                  () => _decorating = true,
+                                                ),
+                                                icon: const GlyphIcon(
+                                                  Glyph.star,
+                                                  size: 20,
+                                                ),
+                                                label: const Text(
+                                                  'Decorate the view',
+                                                ),
+                                              ),
+                                              const SizedBox(height: 8),
+                                              FilledButton.icon(
+                                                onPressed: _startDemo,
+                                                icon: const Icon(
+                                                  Icons.play_arrow,
+                                                ),
+                                                label: const Text(
+                                                  'Play the demo show',
+                                                ),
+                                              ),
+                                              const SizedBox(height: 8),
+                                              FilledButton.tonalIcon(
+                                                onPressed: () => _open(
+                                                  Ar3dScreen(
+                                                    services: services,
+                                                  ),
+                                                ),
+                                                icon: const Icon(
+                                                  Icons.view_in_ar,
+                                                ),
+                                                label: const Text(
+                                                  '3D ornaments',
+                                                ),
+                                              ),
+                                            ],
+                                          )
+                                        : ar
+                                        ? _ArCard(
+                                            key: ValueKey('ar-${shown.id}'),
+                                            decoration: shown,
+                                            score: _score,
+                                            storyPlaying: _storyPlaying,
+                                            onStory: () => setState(() {
+                                              _storyTrigger++;
+                                              _storyPlaying = true;
+                                            }),
+                                            onDecorate: () => setState(
                                               () => _decorating = true,
                                             ),
-                                            icon: const GlyphIcon(
-                                              Glyph.star,
-                                              size: 20,
+                                            on3d: () => _open(
+                                              Ar3dScreen(
+                                                services: services,
+                                                decorationId: shown.id,
+                                              ),
                                             ),
-                                            label: const Text(
-                                              'Decorate the view',
+                                            onPhotos: (index) => _open(
+                                              MakingScreen(
+                                                decoration: shown,
+                                                start: index,
+                                              ),
                                             ),
-                                          ),
-                                          const SizedBox(height: 8),
-                                          FilledButton.icon(
-                                            onPressed: _startDemo,
-                                            icon: const Icon(Icons.play_arrow),
-                                            label: const Text(
-                                              'Play the demo show',
+                                            onTap: () => _open(
+                                              DetailScreen(
+                                                services: services,
+                                                decorationId: shown.id,
+                                              ),
                                             ),
-                                          ),
-                                          const SizedBox(height: 8),
-                                          FilledButton.tonalIcon(
-                                            onPressed: () => _open(
-                                              Ar3dScreen(services: services),
-                                            ),
-                                            icon: const Icon(Icons.view_in_ar),
-                                            label: const Text('3D ornaments'),
-                                          ),
-                                        ],
-                                      )
-                                    : ar
-                                    ? _ArCard(
-                                        key: ValueKey('ar-${shown.id}'),
-                                        decoration: shown,
-                                        score: _score,
-                                        storyPlaying: _storyPlaying,
-                                        onStory: () => setState(() {
-                                          _storyTrigger++;
-                                          _storyPlaying = true;
-                                        }),
-                                        onDecorate: () =>
-                                            setState(() => _decorating = true),
-                                        on3d: () => _open(
-                                          Ar3dScreen(
-                                            services: services,
-                                            decorationId: shown.id,
-                                          ),
-                                        ),
-                                        onPhotos: (index) => _open(
-                                          MakingScreen(
+                                          )
+                                        : _InfoCard(
+                                            key: ValueKey(shown.id),
                                             decoration: shown,
-                                            start: index,
+                                            score: _score,
+                                            onTap: () => _open(
+                                              DetailScreen(
+                                                services: services,
+                                                decorationId: shown.id,
+                                              ),
+                                            ),
                                           ),
-                                        ),
-                                        onTap: () => _open(
-                                          DetailScreen(
-                                            services: services,
-                                            decorationId: shown.id,
-                                          ),
-                                        ),
-                                      )
-                                    : _InfoCard(
-                                        key: ValueKey(shown.id),
-                                        decoration: shown,
-                                        score: _score,
-                                        onTap: () => _open(
-                                          DetailScreen(
-                                            services: services,
-                                            decorationId: shown.id,
-                                          ),
-                                        ),
-                                      ),
-                              ),
-                          ],
+                                  ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -821,7 +1045,9 @@ class _ArCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Text(
-                        '${(score * 100).round()}% match',
+                        score >= 1
+                            ? 'Chosen by hand'
+                            : '${(score * 100).round()}% match',
                         style: TextStyle(
                           fontSize: 11,
                           color: kInk.withValues(alpha: 0.55),
@@ -985,17 +1211,46 @@ class _Pill extends StatelessWidget {
 }
 
 class _Hint extends StatelessWidget {
-  const _Hint({required this.text});
+  const _Hint({required this.text, this.progress});
 
   final String text;
 
+  /// How close the camera is to recognising something (0..1), or null to
+  /// show no meter.
+  final double? progress;
+
   @override
   Widget build(BuildContext context) {
+    final progress = this.progress;
     return _Pill(
-      child: Text(
-        text,
-        textAlign: TextAlign.center,
-        style: const TextStyle(color: Colors.white, fontSize: 15),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            text,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white, fontSize: 15),
+          ),
+          if (progress != null && progress > 0.05) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              width: 180,
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(end: progress),
+                duration: const Duration(milliseconds: 300),
+                builder: (context, value, _) => LinearProgressIndicator(
+                  value: value,
+                  minHeight: 5,
+                  borderRadius: BorderRadius.circular(3),
+                  backgroundColor: Colors.white24,
+                  color: value > 0.75
+                      ? const Color(0xFF7CE3A1)
+                      : const Color(0xFFFFD27A),
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

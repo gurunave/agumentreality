@@ -9,6 +9,16 @@ import '../theme.dart';
 import '../widgets/camera_feed.dart';
 import '../widgets/reticle.dart';
 
+/// What to shoot next, in order. After these, any extra angle helps.
+const List<(String, String)> kTeachSteps = [
+  ('From the front', 'Stand where visitors will stand and fill the frame.'),
+  ('From the left', 'Take a step or two to the left.'),
+  ('From the right', 'Now a step or two to the right.'),
+  ('Closer', 'Move in so it more than fills the frame.'),
+  ('Further back', 'Step back so some of the surroundings show.'),
+  ('Different height', 'Hold the phone lower or higher than before.'),
+];
+
 /// Save shots of a decoration so the camera can recognise it later.
 class TeachScreen extends StatefulWidget {
   const TeachScreen({
@@ -109,13 +119,61 @@ class _TeachScreenState extends State<TeachScreen> {
                         ),
                         child: Column(
                           children: [
-                            Text(
-                              taught == 0
-                                  ? 'Fill the frame with the decoration and save a shot.'
-                                  : '$taught of about $kSuggestedShots shots saved. Move to a '
-                                        'different angle or distance for the next one.',
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(fontSize: 15),
+                            Row(
+                              children: [
+                                SizedBox(
+                                  width: 52,
+                                  height: 52,
+                                  child: Stack(
+                                    alignment: Alignment.center,
+                                    children: [
+                                      CircularProgressIndicator(
+                                        value: (taught / kSuggestedShots).clamp(
+                                          0.0,
+                                          1.0,
+                                        ),
+                                        strokeWidth: 5,
+                                        backgroundColor: kInk.withValues(
+                                          alpha: 0.12,
+                                        ),
+                                      ),
+                                      Text(
+                                        '$taught/$kSuggestedShots',
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        taught < kTeachSteps.length
+                                            ? 'Shot ${taught + 1}: '
+                                                  '${kTeachSteps[taught].$1}'
+                                            : 'All set',
+                                        style: const TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      Text(
+                                        taught < kTeachSteps.length
+                                            ? kTeachSteps[taught].$2
+                                            : 'Tap Done, or add more shots '
+                                                  'from new angles.',
+                                        style: const TextStyle(fontSize: 14),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
                             const SizedBox(height: 12),
                             Wrap(

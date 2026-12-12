@@ -54,6 +54,8 @@ The camera cannot recognise decorations while 3D mode is open, so choose the dec
 
 **Making-of photos.** On a decoration's page, "Add a photo" stores pictures of the team building it. They appear as a strip on the camera card, and in 3D AR the photo button stands them beside the decoration. They travel with the data file.
 
+**Usability.** Visitor mode (sparkle menu) hides editing, teaching and deleting. "Not recognised? Choose it" picks a decoration by hand. A meter shows how close the camera is to a match. Teaching walks through six suggested shots. The speaker button silences everything. Deletes can be undone for a few seconds. Photos save to the gallery in one tap. In 3D AR a gold ring shows where things will land and "Place here" puts them there. Tablets can be used sideways.
+
 **Two devices.** Decorations and taught shots live on the device. On the Decorations screen, the devices button sends everything as one file (Quick Share works well) and loads such a file on the other device.
 
 **3D models.** `python3 tool/make_models.py` (needs numpy and Pillow) writes every model and its picker picture to `assets/models3d/`. To add an ornament, add a function there and a line in `lib/ar/models3d.dart`.
